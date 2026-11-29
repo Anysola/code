@@ -23,6 +23,7 @@ export const PAGE_INVOKES: ReadonlySet<string> = new Set([
   "reply_form",
   "reply_permission",
   "reply_question",
+  "resend",
   "run_command",
   "select_agent",
   "select_model",

@@ -214,7 +214,7 @@ jobs:
           cd vscode/extension
           npm ci
           npm run typecheck
-          if [ "${{ runner.os }}" = Linux ]; then npm test; fi
+          if [ "${{ runner.os }}" = Linux ]; then npm test && (cd ../panel && npm test); fi
           npm run build
       - name: Extension (package)
         if: runner.os == 'Linux'
