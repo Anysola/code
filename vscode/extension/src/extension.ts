@@ -93,6 +93,10 @@ export function activate(ctx: vscode.ExtensionContext): void {
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("anysola")) toNative(settingsMessage())
     }),
+    // A request that came while this window had focus is announced once the user leaves it unanswered.
+    vscode.window.onDidChangeWindowState((w) => {
+      if (!w.focused) announcePending()
+    }),
     // A saved config file is read by the agent at its next step; the servers view reads it now.
     vscode.workspace.onDidSaveTextDocument((doc) => {
       if (isAgentConfig(doc.uri.fsPath)) configSaved()
@@ -526,47 +530,76 @@ function notifyWaiting(payload: Record<string, unknown>, folder: string | null |
   const type = payload.type
   const key =
     type === "permission" || type === "question" ? `r:${String(payload.requestId)}` : type === "form" ? `f:${String(payload.formId)}` : undefined
-  if (type === "permissionReplied" || type === "questionReplied") return void waitingShown.delete(`r:${String(payload.requestId)}`)
-  if (type === "formReplied") return void waitingShown.delete(`f:${String(payload.formId)}`)
+  if (type === "permissionReplied" || type === "questionReplied") {
+    pendingWaits.delete(`r:${String(payload.requestId)}`)
+    return void waitingShown.delete(`r:${String(payload.requestId)}`)
+  }
+  if (type === "formReplied") {
+    pendingWaits.delete(`f:${String(payload.formId)}`)
+    return void waitingShown.delete(`f:${String(payload.formId)}`)
+  }
   if (type === "trust") return void trustWaiting(payload, folder)
   if (!key || typeof payload.directory !== "string") return
   if (!folder || !samePath(payload.directory, folder)) return
   if (waitingShown.has(key)) return
-  waitingShown.add(key)
-  if (waitingShown.size > 200) waitingShown.delete(waitingShown.values().next().value as string)
   const what =
     type === "permission" ? "wants your permission" : type === "question" ? "has a question" : "needs a form filled in"
   const id = typeof payload.rootId === "string" ? payload.rootId : typeof payload.sessionId === "string" ? payload.sessionId : undefined
-  showWaiting(`Anysola Code ${what}.`, id)
+  // Kept until answered: if the window is focused now, it is announced when the window loses focus.
+  pendingWaits.set(key, { message: `Anysola Code ${what}.`, sessionId: id })
+  if (showWaiting(`Anysola Code ${what}.`, id)) markShown(key)
+}
+
+/** Requests not answered yet that were not announced (the window had focus): announced on losing focus. */
+const pendingWaits = new Map<string, { message: string; sessionId: string | undefined }>()
+
+function markShown(key: string): void {
+  waitingShown.add(key)
+  pendingWaits.delete(key)
+  if (waitingShown.size > 200) waitingShown.delete(waitingShown.values().next().value as string)
+}
+
+/** On losing focus: what still waits for an answer and was not announced yet. */
+function announcePending(): void {
+  // Asks of an agent that stopped are gone with it.
+  if (state !== "ready") return void pendingWaits.clear()
+  for (const [key, w] of [...pendingWaits]) if (showWaiting(w.message, w.sessionId)) markShown(key)
 }
 
 /** A trust event also fires for an answer: only an item still undecided asks. */
 function trustWaiting(payload: Record<string, unknown>, folder: string | null | undefined): void {
   if (!folder || typeof payload.directory !== "string" || !samePath(payload.directory, folder)) return
-  if (vscode.window.state.focused || !host || state !== "ready") return
+  if (!host || state !== "ready") return
   if (vscode.workspace.getConfiguration("anysola").get<boolean>("notifyWhenWaiting") === false) return
   const h = host
   void h.invoke("trust", { directory: payload.directory }).then(
     (items) => {
       if (host !== h || !Array.isArray(items)) return
-      const digests = items.filter((i) => isObject(i) && i.decision === null).map((i) => String((i as Record<string, unknown>).digest))
-      const key = digests.length ? `t:${payload.directory}:${digests.sort().join(",")}` : undefined
-      for (const k of [...waitingShown]) if (k.startsWith(`t:${payload.directory}:`) && k !== key) waitingShown.delete(k)
-      if (!key || waitingShown.has(key)) return
-      waitingShown.add(key)
-      showWaiting("Anysola Code asks whether to trust this folder's project files.", undefined)
+      // One announcement per folder while anything is undecided there (answering one of two does not ask again).
+      const undecided = items.some((i) => isObject(i) && i.decision === null)
+      const key = `t:${payload.directory}`
+      if (!undecided) {
+        pendingWaits.delete(key)
+        return void waitingShown.delete(key)
+      }
+      if (waitingShown.has(key)) return
+      const message = "Anysola Code asks whether to trust this folder's project files."
+      pendingWaits.set(key, { message, sessionId: undefined })
+      if (showWaiting(message, undefined)) markShown(key)
     },
     () => {}
   )
 }
 
-function showWaiting(message: string, sessionId: string | undefined): void {
-  if (vscode.window.state.focused) return
-  if (vscode.workspace.getConfiguration("anysola").get<boolean>("notifyWhenWaiting") === false) return
+/** True when it was shown (the window is not focused and the setting is on). */
+function showWaiting(message: string, sessionId: string | undefined): boolean {
+  if (vscode.window.state.focused) return false
+  if (vscode.workspace.getConfiguration("anysola").get<boolean>("notifyWhenWaiting") === false) return false
   void vscode.window.showInformationMessage(message, "Open").then((pick) => {
     if (pick !== "Open") return
     void sendToChat(sessionId ? { t: "openSession", sessionId } : null)
   })
+  return true
 }
 
 /** Tells the chat pages that sessions went away or changed: they read the list again and leave a removed one. */

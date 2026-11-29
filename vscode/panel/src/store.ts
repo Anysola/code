@@ -321,7 +321,7 @@ async function authChanged() {
     if (state.auth === "out") fresh = true
     return void boot()
   }
-  if (state.auth === "in") clearSignedIn()
+  if (state.auth === "in" || state.auth === "fault") clearSignedIn()
 }
 
 function clearSignedIn(auth: "out" | "fault" = "out", note: string | null = null) {
@@ -331,7 +331,9 @@ function clearSignedIn(auth: "out" | "fault" = "out", note: string | null = null
   busy.clear()
   sent = {}
   creating = false
+  creatingId = null
   stopAfterCreate = false
+  stopOnStart = null
   set({ auth, authNote: note, chat: null, sessions: [], asks: [], account: null, trust: [], page: "chat", info: null, unsent: null })
   persist()
 }
@@ -685,8 +687,12 @@ export function editorMention(e: EditorContext): string | null {
 export const editorKey = (e: EditorContext) => (e.file ? `${e.file}:${e.selection ? `${e.selection.start}-${e.selection.end}` : ""}` : null)
 
 let creating = false
+/** The session the first message made, once `created` named it (Stop on another session is not deferred). */
+let creatingId: string | null = null
 /** Stop was pressed while the first message was still making its session: it stops it once the id is known. */
 let stopAfterCreate = false
+/** A deferred Stop is sent again when its session's turn starts: `prompt` can answer before the turn is registered. */
+let stopOnStart: { directory: string; sessionId: string } | null = null
 
 /** True when the message went (or was handed to the host); false when it was not taken and its text stays in the box. */
 export async function send(text: string, withEditor: boolean): Promise<boolean> {
@@ -748,8 +754,10 @@ export async function send(text: string, withEditor: boolean): Promise<boolean> 
     if (editorSent && state.chat && (state.chat.sessionId === sessionId || first)) set({ sentEditor: editorSent })
     if (first) adopt(sessionId)
     if (first && stopAfterCreate) {
-      // Stop was pressed while the session was being made: the turn exists now, so it can be stopped.
+      // Stop was pressed while the session was being made: stop it now, and again when its turn starts in case
+      // the turn was not registered yet when this answer came.
       stopAfterCreate = false
+      stopOnStart = { directory: chat.directory, sessionId }
       void stopNow(chat.directory, sessionId)
     }
     void refresh(sessionId)
@@ -764,12 +772,14 @@ export async function send(text: string, withEditor: boolean): Promise<boolean> 
   } finally {
     if (first) {
       creating = false
+      creatingId = null
       setChat({ creating: false })
     }
   }
 }
 
 function adopt(sessionId: string) {
+  if (creating) creatingId = sessionId
   if (state.chat?.sessionId) return
   setChat({ sessionId, creating: false })
   // The text kept under "new" belongs to this session now.
@@ -798,7 +808,7 @@ export async function interrupt() {
   if (!chat) return
   // The first message is still making its session (even if its id is known: `created` comes before the turn is
   // registered, so a stop now would be lost): Stop takes effect when `prompt` answers.
-  if (creating && (!chat.sessionId || chat.status.kind === "working")) {
+  if (creating && (!chat.sessionId || chat.sessionId === creatingId)) {
     stopAfterCreate = true
     setChat({ stopping: true })
     return
@@ -939,6 +949,11 @@ function onEvent(e: CoreEvent) {
   if ("sessionId" in e) {
     if (e.type === "started") busy.add(e.sessionId)
     else if (ENDS.has(e.type) || e.type === "settled") busy.delete(e.sessionId)
+    if (stopOnStart && stopOnStart.sessionId === e.sessionId) {
+      const stop = stopOnStart
+      if (e.type === "started") void stopNow(stop.directory, stop.sessionId)
+      if (e.type === "started" || ENDS.has(e.type)) stopOnStart = null
+    }
   }
   switch (e.type) {
     case "lagged":
