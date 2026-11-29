@@ -14,7 +14,7 @@
  * back from `pending`), `form` (an MCP server's form) and `form-url` (one that opens a page),
  * `closing` (the window was closed mid-turn), `fault` (the database can't be opened), `gone`
  * (every answer finds its request no longer waiting), `images` (a message with images),
- * `failed&kind=limit|offline|auth|model|elsewhere|declined` (a turn failed for that reason; with
+ * `failed&kind=limit|offline|auth|access|model|elsewhere|declined` (a turn failed for that reason; with
  * `declined` the last message reads as not sent again), `updating`
  * (an update while a turn runs). `?fail=replyPermission,setMode,queueSteer,changes,gitStatus…` makes
  * those calls throw. `?slow=1500` makes a new session's first prompt take that long; `?hang=1`
@@ -1929,6 +1929,8 @@ export function mockBridge(): Bridge {
                   ? "Couldn’t reach api.anysola.com."
                   : kind === "auth"
                     ? "Your sign-in is no longer valid."
+                    : kind === "access"
+                      ? "Anysola Code is paused for your account."
                     : kind === "model"
                       ? "Opus 5.5 isn’t available on your plan right now."
                       : kind === "elsewhere"

@@ -241,6 +241,8 @@ pub fn error_kind(kind: &str, message: &str) -> (&'static str, bool) {
         anysola_core::gateway::error::USAGE_LIMIT_KIND => ("limit", false),
         "provider.transport" => ("offline", true),
         "provider.auth" => ("auth", false),
+        // The gateway refused this account (paused, plan, model): signed in still, its words shown.
+        anysola_core::gateway::error::ACCESS_KIND => ("access", false),
         "provider.no-route" if message == SIGNED_OUT || message == NOT_SIGNED_IN => ("auth", false),
         "provider.no-route" if message.starts_with("Cannot reach ") => ("offline", true),
         "provider.no-route" => ("model", false),
@@ -380,6 +382,10 @@ mod tests {
         );
         assert_eq!(error_kind("provider.usage-limit", ""), ("limit", false));
         assert_eq!(error_kind("provider.auth", "bad"), ("auth", false));
+        assert_eq!(error_kind("provider.access", "Paused."), ("access", false));
+        let access = failed("provider.access", "Anysola Code is paused.", false);
+        assert_eq!(access["kind"], "access");
+        assert_eq!(access["error"], "Anysola Code is paused.");
         assert_eq!(
             error_kind("provider.internal", "overloaded"),
             ("other", true)

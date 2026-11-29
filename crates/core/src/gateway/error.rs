@@ -13,6 +13,27 @@ use super::limits::WindowId;
 /// The session error kind of a request refused because a usage window is full.
 pub const USAGE_LIMIT_KIND: &str = "provider.usage-limit";
 
+/// The session error kind of a request the gateway refused for this account (403).
+pub const ACCESS_KIND: &str = "provider.access";
+
+const ACCESS_FALLBACK: &str = "Anysola Code isn't available on this account right now.";
+const ACCESS_MAX_CHARS: usize = 300;
+
+/// The gateway's own words for a refused account, as one plain line.
+fn access_message(message: &str, status: Option<u16>) -> String {
+    let flat = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    let flat: String = flat.chars().filter(|c| !c.is_control()).collect();
+    let bare = status.is_some_and(|s| flat == format!("HTTP {s}"));
+    if flat.is_empty() || bare {
+        return ACCESS_FALLBACK.into();
+    }
+    if flat.chars().count() > ACCESS_MAX_CHARS {
+        let cut: String = flat.chars().take(ACCESS_MAX_CHARS).collect();
+        return format!("{}…", cut.trim_end());
+    }
+    flat
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
     ContextOverflow,
@@ -20,6 +41,9 @@ pub enum Reason {
     ContentPolicy,
     Quota,
     Authentication,
+    /// The gateway understood the sign-in and said no (403, `permission_error`): Code is paused, the
+    /// plan lacks it, the model isn't included. The person is still signed in; never retried.
+    Access,
     RateLimit,
     ProviderInternal,
     InvalidRequest,
@@ -172,6 +196,7 @@ impl ApiError {
         let kind = match self.reason {
             Reason::RateLimit => "provider.rate-limit",
             Reason::Authentication => "provider.auth",
+            Reason::Access => ACCESS_KIND,
             Reason::Quota => "provider.quota",
             Reason::ContentPolicy => "provider.content-filter",
             Reason::Transport { .. } => "provider.transport",
@@ -183,9 +208,14 @@ impl ApiError {
             Reason::Unknown => "provider.unknown",
             Reason::UsageLimit(_) => USAGE_LIMIT_KIND,
         };
+        let message = if self.reason == Reason::Access {
+            access_message(&self.message, self.status)
+        } else {
+            self.message.clone()
+        };
         SessionError {
             kind: kind.into(),
-            message: self.message.clone(),
+            message,
             status: self.status,
             response: self.body.clone().map(|body| ErrorResponse { body }),
         }
@@ -325,12 +355,8 @@ const QUOTA_CODES: &[&str] = &[
     "freeusagelimiterror",
     "creditlimitexceeded",
 ];
-const AUTH_CODES: &[&str] = &[
-    "authentication_error",
-    "permission_error",
-    "permission_denied",
-    "api_key_invalid",
-];
+const AUTH_CODES: &[&str] = &["authentication_error", "api_key_invalid"];
+const ACCESS_CODES: &[&str] = &["permission_error", "permission_denied"];
 const SERVER_CODES: &[&str] = &[
     "api_error",
     "internal_error",
@@ -426,11 +452,16 @@ pub fn classify(status: Option<u16>, message: &str, body: &str) -> Reason {
     if status == Some(402) || has(QUOTA_CODES) || quota_text {
         return Reason::Quota;
     }
-    if matches!(status, Some(401 | 403))
+    // Only a sign-in the gateway rejects is Authentication. The app talks to the Anysola gateway
+    // only, and its 403s (paused, plan, model) are decisions about an account that is signed in.
+    if status == Some(401)
         || has(AUTH_CODES)
         || (status == Some(400) && text.to_lowercase().contains("incorrect api key provided"))
     {
         return Reason::Authentication;
+    }
+    if status == Some(403) || has(ACCESS_CODES) {
+        return Reason::Access;
     }
     if status == Some(429)
         || codes.iter().any(|c| {
@@ -515,6 +546,48 @@ mod tests {
             Reason::InvalidRequest
         );
         assert_eq!(http(413, "{}"), Reason::PayloadTooLarge);
+        assert_eq!(http(401, "{}"), Reason::Authentication);
+        assert_eq!(
+            http(
+                400,
+                r#"{"error":{"type":"api_key_invalid","message":"bad key"}}"#
+            ),
+            Reason::Authentication
+        );
+        let paused = ApiError::http(
+            403,
+            r#"{"type":"error","error":{"type":"permission_error","message":"  Anysola Code is paused.\n"}}"#
+                .into(),
+            None,
+            None,
+        );
+        assert_eq!(paused.reason, Reason::Access);
+        assert!(!paused.retryable());
+        let session = paused.to_session_error();
+        assert_eq!(session.kind, ACCESS_KIND);
+        assert_eq!(session.message, "Anysola Code is paused.");
+        assert_eq!(http(403, "{}"), Reason::Access);
+        assert_eq!(
+            http(
+                200,
+                r#"{"error":{"type":"permission_error","message":"x"}}"#
+            ),
+            Reason::Access
+        );
+        assert_eq!(
+            ApiError::http(403, "{}".into(), None, None)
+                .to_session_error()
+                .message,
+            ACCESS_FALLBACK
+        );
+        let long = format!(
+            r#"{{"error":{{"type":"permission_error","message":"{}"}}}}"#,
+            "a".repeat(900)
+        );
+        let capped = ApiError::http(403, long, None, None)
+            .to_session_error()
+            .message;
+        assert_eq!(capped.chars().count(), ACCESS_MAX_CHARS + 1);
         assert!(!ApiError::http(500, "{}".into(), None, Some(false)).retryable());
         assert!(ApiError::http(400, "{}".into(), None, Some(true)).retryable());
     }

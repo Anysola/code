@@ -106,7 +106,7 @@ export function InSession({ open, children }: { open: Open; children: ReactNode 
 }
 
 /** Kinds of failure that sending again won't fix. */
-const FINAL = new Set(["limit", "auth", "model", "elsewhere", "declined"])
+const FINAL = new Set(["limit", "auth", "access", "model", "elsewhere", "declined"])
 
 export function Transcript({
   open,

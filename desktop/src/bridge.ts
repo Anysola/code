@@ -204,11 +204,11 @@ export type FileDiff = {
 
 /**
  * What went wrong, for the window to pick words and actions by: `limit` a usage window is full,
- * `offline` the service can't be reached, `auth` the sign-in is gone, `model` the model isn't
+ * `offline` the service can't be reached, `auth` the sign-in is gone, `access` Anysola refused this account (still signed in; the text is its reason), `model` the model isn't
  * available, `elsewhere` another Anysola Code process drives the session, `declined` the model
  * declined the request (sent again as it is, it would be declined again).
  */
-export type ErrorKind = "limit" | "offline" | "auth" | "model" | "elsewhere" | "declined" | "other"
+export type ErrorKind = "limit" | "offline" | "auth" | "access" | "model" | "elsewhere" | "declined" | "other"
 
 export type Item =
   /**
