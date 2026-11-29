@@ -198,7 +198,7 @@ jobs:
           GIT_AUTHOR_EMAIL: ci@example.com
           GIT_COMMITTER_NAME: ci
           GIT_COMMITTER_EMAIL: ci@example.com
-        run: python3 vscode/host/tests/drive.py --require-selftest
+        run: python3 vscode/host/tests/drive.py --require-selftest vscode/host/target/debug/anysola-code-host
       - name: Extension (types, tests, build)
         run: |
           (cd desktop && npm ci)
