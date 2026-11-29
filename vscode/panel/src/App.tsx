@@ -5,7 +5,8 @@ import { FormCard, PermissionCard, QuestionCard } from "./Cards"
 import { Messages, useStick } from "./Messages"
 import { AccountPage } from "./Account"
 import { TrustCards } from "./Trust"
-import { cancelSignIn, dismissNotice, newSession, openSession, showAccount, signIn, signOut, useStore } from "./store"
+import { Banner, NoticeBar, useBannered } from "./Banner"
+import { cancelSignIn, openSession, showAccount, signIn, signOut, startNewSession, useStore } from "./store"
 import { ago } from "./util"
 
 const Dots = () => (
@@ -104,14 +105,14 @@ function SignIn() {
 function Chat() {
   const chat = useStore((s) => s.chat)
   const asks = useStore((s) => s.asks)
-  const notice = useStore((s) => s.notice)
   const account = useStore((s) => s.account)
+  const bannered = useBannered()
   const stick = useStick([chat?.items, chat?.live, chat?.status, asks, chat?.queued])
   if (!chat) return <Center><Dots /></Center>
   const empty = chat.items.length === 0 && chat.live.length === 0 && chat.sessionId === null
   const failed = chat.status.kind === "failed" ? chat.status.error : null
   const last = chat.items[chat.items.length - 1]
-  const showFailed = failed && !(last?.kind === "error" && last.message === failed)
+  const showFailed = failed && !bannered && !(last?.kind === "error" && last.message === failed)
   const working = chat.status.kind === "working" || chat.status.kind === "retrying"
   return (
     <div className="app">
@@ -146,11 +147,10 @@ function Chat() {
         <TrustCards />
       </div>
       {account?.expired && (
-        <div className="line problem banner"><Icon name="warning" /> Your sign-in expired. <button className="link" onClick={() => void signOut()}>Sign in again</button></div>
+        <div className="line problem banner"><Icon name="warning" /> Your sign-in expired. <button className="link" onClick={() => void signOut(true)}>Sign in again</button></div>
       )}
-      {notice && (
-        <div className="line muted banner"><Icon name="info" /><span className="selectable">{notice}</span><button className="icon-button" aria-label="Dismiss" onClick={dismissNotice}><Icon name="close" /></button></div>
-      )}
+      <Banner />
+      <NoticeBar />
       <Composer />
     </div>
   )
@@ -175,7 +175,7 @@ function TopBar() {
           )
         }
       </Menu>
-      <button className="icon-button" title="New session" aria-label="New session" onClick={() => void newSession()}>
+      <button className="icon-button" title="New session" aria-label="New session" onClick={() => void startNewSession()}>
         <Icon name="add" />
       </button>
       <Menu title="More" align="right" trigger={<Icon name="ellipsis" />}>

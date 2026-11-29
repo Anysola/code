@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { hasPackLeft, leftLine, limitsView, packLow, tokensLeft } from "../../../desktop/src/tokens"
+import { useBlocked } from "./Banner"
 import { invoke } from "./host"
 import { Icon, Menu, MenuItem, Sep } from "./Icon"
 import {
@@ -12,11 +14,15 @@ import {
   send,
   rememberText,
   restoredText,
-  setDraftText,
+  setUnsent,
   showAccount,
+  takeFocus,
+  takeOps,
   useStore,
+  type DraftOp,
   type PickedMode,
 } from "./store"
+import { mentionAt, mentionOf, applyDraft } from "./logic"
 import { basename, dirname, until } from "./util"
 
 const MODES: { id: PickedMode; label: string; hint: string }[] = [
@@ -25,15 +31,6 @@ const MODES: { id: PickedMode; label: string; hint: string }[] = [
   { id: "auto", label: "Auto", hint: "Run without asking, except where a rule says to ask or refuse" },
   { id: "plan", label: "Plan", hint: "Read and plan; change nothing until you approve" },
 ]
-
-/** What the caret is typing: a `/` command at the start of the message, or an `@` mention. */
-function mentionAt(text: string, caret: number): { kind: "/" | "@"; query: string; start: number } | null {
-  const before = text.slice(0, caret)
-  const slash = /^\/(\S*)$/.exec(before)
-  if (slash) return { kind: "/", query: slash[1]!, start: 0 }
-  const at = /(^|\s)@(\S*)$/.exec(before)
-  return at ? { kind: "@", query: at[2]!, start: before.length - at[2]!.length - 1 } : null
-}
 
 function rank(paths: string[], query: string): string[] {
   const q = query.toLowerCase()
@@ -61,13 +58,20 @@ export function Composer() {
   const dismissed = useStore((s) => s.dismissed)
   const sentEditor = useStore((s) => s.sentEditor)
   const optIn = useStore((s) => s.optIn)
-  const draft = useStore((s) => s.draft)
+  const ops = useStore((s) => s.ops)
+  const unsent = useStore((s) => s.unsent)
+  const focus = useStore((s) => s.focus)
+  const pickModelSignal = useStore((s) => s.pickModel)
+  const blocked = useBlocked()
   const account = useStore((s) => s.account)
   const palette = useStore((s) => s.palette)
   const settings = useStore((s) => s.settings)
   // A hidden page is not kept alive: what was being typed comes back with the page.
   const [text, setTextNow] = useState(restoredText)
+  // The box is the one writer of its text: `textRef` is always what is in it now, whatever a render saw.
+  const textRef = useRef(text)
   const setText = (t: string) => {
+    textRef.current = t
     setTextNow(t)
     rememberText(t)
   }
@@ -77,16 +81,35 @@ export function Composer() {
   const [closed, setClosed] = useState<number | null>(null)
   const box = useRef<HTMLTextAreaElement>(null)
   const loaded = useRef(0)
+  // Whether the user has put a caret in this box: a mention goes there, else at the end.
+  const touched = useRef(false)
 
-  // A mention from the editor, or a message that never went, arrives as the draft.
-  const seen = useRef(draft.n)
+  const putCaret = (at: number) => {
+    setCaret(at)
+    requestAnimationFrame(() => box.current?.setSelectionRange(at, at))
+  }
+  /** What arrived for the box (a mention, a message that never went, a queued message taken back) joins what is typed; it never replaces it. */
+  const apply = (op: DraftOp) => {
+    const el = box.current
+    const r = applyDraft(textRef.current, touched.current && el ? el.selectionStart : null, op.kind, op.text)
+    if (r.unsent !== undefined) return setUnsent(r.unsent)
+    if (r.text !== textRef.current) {
+      setText(r.text)
+      putCaret(r.caret)
+    }
+    el?.focus()
+  }
+  // Also what arrived while the box was not on the page (the account page, the page starting).
   useEffect(() => {
-    if (draft.n === seen.current) return
-    seen.current = draft.n
-    setText(draft.text)
-    box.current?.focus()
-    requestAnimationFrame(() => box.current?.setSelectionRange(draft.text.length, draft.text.length))
-  }, [draft])
+    for (const op of takeOps()) apply(op)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ops])
+
+  // Focus: a fresh chat, a command that opens the chat, "New session".
+  useEffect(() => {
+    if (takeFocus() || (chat.sessionId === null && chat.items.length === 0)) box.current?.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus])
 
   useLayoutEffect(() => {
     const el = box.current
@@ -104,7 +127,7 @@ export function Composer() {
   const rows = useMemo<Row[]>(() => {
     if (!typed) return []
     if (typed.kind === "@")
-      return rank(paths, typed.query).map((p) => ({ key: p, icon: p.endsWith("/") ? "folder" : "file", name: basename(p.replace(/\/$/, "")) + (p.endsWith("/") ? "/" : ""), detail: dirname(p.replace(/\/$/, "")), insert: p.endsWith("/") ? `@${p}` : `@${p} ` }))
+      return rank(paths, typed.query).map((p) => ({ key: p, icon: p.endsWith("/") ? "folder" : "file", name: basename(p.replace(/\/$/, "")) + (p.endsWith("/") ? "/" : ""), detail: dirname(p.replace(/\/$/, "")), insert: p.endsWith("/") ? mentionOf(p).replace(/"$/, "") : `${mentionOf(p)} ` }))
     const all: Row[] = [
       ...ACTIONS,
       ...(palette?.commands ?? []).map((c) => ({ key: `c:${c.name}`, icon: "terminal", name: c.name, detail: c.description ?? "", insert: `/${c.name} ` })),
@@ -158,11 +181,12 @@ export function Composer() {
     })
   }
 
+  // The first message is making its session: a second one waits, and its text stays in the box.
+  const waiting = chat.sessionId === null && chat.creating
   const submit = () => {
-    if (!text.trim()) return
+    if (!text.trim() || waiting) return
     void send(text, attach)
     setText("")
-    setDraftText("")
   }
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -193,22 +217,53 @@ export function Composer() {
     }
   }
 
+  // What the button does: with text in the box a running turn gets it queued; with none, Stop.
+  const stops = running && !text.trim()
+  const label = stops
+    ? { name: "Stop", title: chat.stopping ? "Stopping…" : "Stop (Esc)" }
+    : running
+      ? { name: "Queue message", title: waiting ? "Waiting for the first message to start" : "Queue this message for after the turn (Enter)" }
+      : { name: "Send", title: "Send (Enter)" }
   const model = info?.models.find((m) => m.id === info.modelId)
   const hint = useMemo(() => {
-    if (!account || account.expired) return null
-    const w = [
-      { name: "5-hour limit", w: account.fiveHour },
-      { name: "Weekly limit", w: account.weekly },
-    ]
-      .filter((x) => x.w && x.w.percent >= 80)
-      .sort((a, b) => b.w!.percent - a.w!.percent)[0]
-    if (!w) return null
-    const reset = until(w.w!.resetsAt)
-    return `${w.name} ${Math.round(w.w!.percent)}%${reset ? `, resets ${reset}` : ""}`
-  }, [account])
+    // The banner says it when sending is shut.
+    if (!account || account.expired || blocked) return null
+    const view = limitsView(account)
+    const window = !view.windows
+      ? null
+      : [
+          { name: "5-hour limit", w: account.fiveHour },
+          { name: "Weekly limit", w: account.weekly },
+        ]
+          .filter((x) => x.w && x.w.percent >= 80)
+          .sort((a, b) => b.w!.percent - a.w!.percent)[0]
+    const low = account.packs.find((p) => tokensLeft(p) > 0 && packLow(p))
+    // A pack with tokens left pays when a window is full: the window's warning is not the news then, the pack running out is.
+    if (hasPackLeft(account.packs)) return low && (window || !view.windows) ? `Code pack running low: ${leftLine(low)}` : null
+    if (!window) return null
+    const reset = until(window.w!.resetsAt)
+    return `${window.name} ${Math.round(window.w!.percent)}%${reset ? `, resets ${reset}` : ""}`
+  }, [account, blocked])
 
   return (
     <div className="composer">
+      {unsent && (
+        <div className="unsent" role="status">
+          <Icon name="info" />
+          <span className="unsent-text selectable" title={unsent}>A message didn't go: “{unsent.length > 60 ? `${unsent.slice(0, 60)}…` : unsent}”</span>
+          <button
+            className="link"
+            onClick={() => {
+              setText(unsent)
+              setUnsent(null)
+              box.current?.focus()
+            }}
+          >
+            Restore
+          </button>
+          <button className="link" onClick={() => setUnsent(null)}>Dismiss</button>
+        </div>
+      )}
       {hint && (
         <button className="usage" title="Account and usage" onClick={showAccount}>
           <Icon name="warning" /> {hint}
@@ -261,11 +316,15 @@ export function Composer() {
           placeholder="Ask Anysola Code…"
           aria-label="Message"
           onChange={(e) => {
+            touched.current = true
             setText(e.target.value)
             setCaret(e.target.selectionStart)
             setClosed(null)
           }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onSelect={(e) => {
+            touched.current = true
+            setCaret(e.currentTarget.selectionStart)
+          }}
           onKeyDown={onKey}
         />
         <div className="compose-row">
@@ -276,7 +335,7 @@ export function Composer() {
             /
           </button>
           {info && info.models.length > 0 && (
-            <Menu up title="Model and effort" className="model" trigger={<><span className="trunc">{model?.name ?? info.model ?? "Model"}{info.variant ? ` · ${info.variant[0]!.toUpperCase()}${info.variant.slice(1)}` : ""}</span><Icon name="chevron-down" /></>}>
+            <Menu up title="Model and effort" className="model" openSignal={pickModelSignal} trigger={<><span className="trunc">{model?.name ?? info.model ?? "Model"}{info.variant ? ` · ${info.variant[0]!.toUpperCase()}${info.variant.slice(1)}` : ""}</span><Icon name="chevron-down" /></>}>
               {(close) => (
                 <>
                   {info.models.map((m) => (
@@ -310,13 +369,13 @@ export function Composer() {
             }
           </Menu>
           <button
-            className={`send ${running ? "stop" : ""}`}
-            title={running ? "Stop (Esc)" : "Send (Enter)"}
-            aria-label={running ? "Stop" : "Send"}
-            disabled={running ? chat.stopping : !text.trim()}
-            onClick={() => (running && !text.trim() ? void interrupt() : submit())}
+            className={`send ${stops ? "stop" : ""}`}
+            title={label.title}
+            aria-label={label.name}
+            disabled={stops ? chat.stopping : !text.trim() || waiting}
+            onClick={() => (stops ? void interrupt() : submit())}
           >
-            <Icon name={running && !text.trim() ? "debug-stop" : "arrow-up"} />
+            <Icon name={stops ? "debug-stop" : "arrow-up"} />
           </button>
         </div>
       </div>

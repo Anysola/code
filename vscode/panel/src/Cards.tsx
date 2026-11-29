@@ -2,6 +2,7 @@ import { useState } from "react"
 import type { FormField, PermissionRequest, QuestionRequest, FormRequest } from "../../../desktop/src/bridge"
 import { openDiff, openUrl } from "./host"
 import { Icon } from "./Icon"
+import { formValue } from "./logic"
 import { Diff } from "./Messages"
 import { replyForm, replyPermission, replyQuestion } from "./store"
 
@@ -151,7 +152,7 @@ export function FormCard({ f }: { f: FormRequest }) {
         <button
           className="primary"
           disabled={!ready}
-          onClick={() => void replyForm(f, { action: "accept", values: Object.fromEntries(f.fields.filter((x) => x.type !== "external").map((x) => [x.key, values[x.key] ?? (x.type === "boolean" ? false : undefined)]).filter(([, v]) => v !== undefined)) })}
+          onClick={() => void replyForm(f, { action: "accept", values: Object.fromEntries(f.fields.filter((x) => x.type !== "external").map((x) => [x.key, formValue(x, values[x.key])]).filter(([, v]) => v !== undefined)) })}
         >
           Submit
         </button>

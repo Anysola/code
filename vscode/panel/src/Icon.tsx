@@ -12,6 +12,7 @@ export function Menu({
   align = "left",
   className = "",
   wide = false,
+  openSignal = 0,
   children,
 }: {
   trigger: ReactNode
@@ -20,11 +21,16 @@ export function Menu({
   align?: "left" | "right"
   className?: string
   wide?: boolean
+  /** Counts up to open the list from outside ("Choose another model"). */
+  openSignal?: number
   children: (close: () => void) => ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const close = () => setOpen(false)
+  useEffect(() => {
+    if (openSignal > 0) setOpen(true)
+  }, [openSignal])
   useEffect(() => {
     if (!open) return
     const away = (e: MouseEvent) => {

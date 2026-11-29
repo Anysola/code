@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react"
 import type {
   Account,
   CoreEvent,
+  ErrorKind,
   FormAnswer,
   Info,
   Item,
@@ -21,8 +22,10 @@ import type {
   TrustKind,
   View,
 } from "../../../desktop/src/bridge"
+import { withPackUse } from "../../../desktop/src/tokens"
 import { samePath } from "../../extension/src/paths.ts"
-import { hello, invoke, onContext, onCore, onHostState, onMention, onNav, onSessions, onSettings, openUrl, saveState, savedState, type EditorContext, type HostState, type Settings } from "./host"
+import { mentionOf } from "./logic"
+import { confirm, hello, invoke, onAuthChanged, onContext, onCore, onFocus, onHostState, onMention, onNav, onSessions, onSettings, openUrl, saveState, savedState, type EditorContext, type HostState, type Nav, type Settings } from "./host"
 
 export type PickedMode = Mode | "plan"
 
@@ -30,7 +33,7 @@ export type Status =
   | { kind: "idle" }
   | { kind: "working"; since: number }
   | { kind: "retrying"; attempt: number; error: string }
-  | { kind: "failed"; error: string }
+  | { kind: "failed"; error: string; errorKind?: ErrorKind; /** The message never started and came back to the box. */ unsent?: boolean }
   | { kind: "stopped" }
 
 /** Text a reply is writing, from `text` / `reasoning` events, until the stored message takes over. */
@@ -47,7 +50,13 @@ export type Chat = {
   stopping: boolean
   /** The first read of an opened session is on its way. */
   loading: boolean
+  /** The first message is making the session: a second one waits for its id. */
+  creating: boolean
 }
+
+/** Something that arrives for the message box. The box is the one writer of its text: these are applied by it, in order,
+ * when it is on the page (an operation that arrives while it is not waits for it). */
+export type DraftOp = { id: number; kind: "mention" | "restore" | "edit"; text: string }
 
 export type Login = { url: string; code: string } | { starting: true } | null
 
@@ -72,8 +81,16 @@ export type State = {
   optIn: string | null
   /** What the editor was when the last message of this session went, so the chip is only sent when it changed. */
   sentEditor: string | null
-  /** Text for the message box: a mention added from the editor, or a message that never went. */
-  draft: { text: string; n: number }
+  /** Mentions and unsent messages waiting for the message box. */
+  ops: DraftOp[]
+  /** A message that never went, kept aside while the box holds other text: offered with Restore. */
+  unsent: string | null
+  /** The message box is asked to take focus (counts up). */
+  focus: number
+  /** The account could not be read: the service is out of reach. */
+  offline: boolean
+  /** The model picker is asked to open (counts up). */
+  pickModel: number
   notice: string | null
   palette: Palette | null
   /** The VS Code settings of `anysola.*`. */
@@ -104,7 +121,11 @@ let state: State = {
   dismissed: null,
   optIn: null,
   sentEditor: null,
-  draft: { text: "", n: 0 },
+  ops: [],
+  unsent: null,
+  focus: 0,
+  offline: false,
+  pickModel: 0,
   notice: null,
   palette: null,
   settings: { defaultMode: "edits", defaultModel: "", attachEditorContext: true },
@@ -144,6 +165,16 @@ export const rememberText = (text: string) => {
 }
 export const restoredText = () => savedState<Saved>().draft ?? ""
 
+/** The last message sent, per session (`new` before the first one has an id), so a refused one comes back after a hide. */
+let sent: Record<string, string> = {}
+const NEW = "new"
+function rememberSent(key: string, text: string) {
+  delete sent[key]
+  sent[key] = text
+  for (const k of Object.keys(sent).slice(0, -20)) delete sent[k]
+  persist()
+}
+
 function persist() {
   const s = state
   const fresh = s.chat?.sessionId == null
@@ -152,6 +183,7 @@ function persist() {
     sessionId: s.chat?.sessionId ?? null,
     mode: s.mode,
     draft: typed,
+    sent,
     // A model picked before the first message (the session does not exist yet to hold it).
     model: fresh ? (s.info?.modelId ?? null) : null,
     variant: fresh ? (s.info?.variant ?? null) : null,
@@ -168,6 +200,7 @@ const emptyChat = (directory: string): Chat => ({
   status: { kind: "idle" },
   stopping: false,
   loading: false,
+  creating: false,
 })
 
 // ---------------------------------------------------------------------------
@@ -178,6 +211,35 @@ let booted = false
 let lost = false
 /** After a sign-in the panel starts on an empty session instead of the one it had before. */
 let fresh = false
+/** A navigation that arrived while the page was still booting (`openSession`, a new session, the account page):
+ * applied at the end of `load()`, over the session the page had saved. */
+let pendingNav: Nav | null = null
+let navReady = false
+let booting: Promise<void> | null = null
+
+let ops = 0
+function pushOp(kind: DraftOp["kind"], text: string) {
+  if (text) set((s) => ({ ops: [...s.ops, { id: ++ops, kind, text }] }))
+}
+/** The message box takes what waits for it. */
+export function takeOps(): DraftOp[] {
+  const taken = state.ops
+  if (taken.length) set({ ops: [] })
+  return taken
+}
+export const setUnsent = (unsent: string | null) => set({ unsent })
+
+let focusWanted = false
+/** Asks for the message box's focus; kept until the box is on the page. */
+export function wantFocus() {
+  focusWanted = true
+  set((s) => ({ focus: s.focus + 1 }))
+}
+export function takeFocus(): boolean {
+  const was = focusWanted
+  focusWanted = false
+  return was
+}
 
 export function start() {
   onHostState((host, hostMessage) => {
@@ -192,30 +254,83 @@ export function start() {
   })
   onCore(onEvent)
   onContext((editor) => set({ editor }))
-  onMention((text) => set((s) => ({ draft: { text: s.draft.text + (s.draft.text && !/\s$/.test(s.draft.text) ? " " : "") + text, n: s.draft.n + 1 } })))
+  onMention((text) => pushOp("mention", text))
+  onFocus(wantFocus)
   onSettings(applySettings)
   onSessions((removed) => {
+    // A session that was listed and is not any more was deleted; one the list never had (just made) is not.
+    const listed = state.sessions.some((r) => r.id === state.chat?.sessionId)
     void loadSessions().then((rows) => {
       const chat = state.chat
-      if (!chat) return
-      if (removed === "all" || (chat.sessionId && removed?.includes(chat.sessionId))) return void newSession()
+      if (!chat?.sessionId) return
+      if (removed === "all") return void newSession()
+      if (Array.isArray(removed) ? removed.includes(chat.sessionId) : listed && !rows.some((r) => r.id === chat.sessionId)) return void newSession()
       const row = rows.find((r) => r.id === chat.sessionId)
       if (row && row.title !== chat.title) setChat({ title: row.title }, chat.sessionId)
     })
   })
+  onAuthChanged(() => void authChanged())
   onNav((m) => {
-    if (m.t === "account") return void showAccount()
-    if (m.t === "newSession") return void newSession()
-    void (async () => {
-      let row = state.sessions.find((r) => r.id === m.sessionId)
-      if (!row) row = (await loadSessions()).find((r) => r.id === m.sessionId)
-      if (row && state.auth === "in") await openSession(row)
-    })()
+    if (!navReady) {
+      pendingNav = m
+      return
+    }
+    void navigate(m)
   })
   hello()
 }
 
-async function boot() {
+async function navigate(m: Nav): Promise<boolean> {
+  if (m.t === "account") {
+    showAccount()
+    return true
+  }
+  if (m.t === "newSession") {
+    await startNewSession()
+    return true
+  }
+  let row = state.sessions.find((r) => r.id === m.sessionId)
+  if (!row) row = (await loadSessions()).find((r) => r.id === m.sessionId)
+  if (!row || state.auth !== "in") return false
+  set({ page: "chat" })
+  await openSession(row)
+  return true
+}
+
+/** Signed in or out in some window: this one follows. */
+async function authChanged() {
+  let signedIn: boolean
+  try {
+    signedIn = (await invoke<{ signedIn: boolean }>("auth_status")).signedIn
+  } catch {
+    return
+  }
+  if (signedIn && state.auth === "in") return void loadAccount()
+  if (signedIn) {
+    // This window's own sign-in finishes by itself; a code waiting here is no use any more when it happened elsewhere.
+    if (state.login && "code" in state.login) await cancelSignIn()
+    else if (state.login) return
+    // Just signed in: an empty session, as after a sign-in here. (A page that is only starting keeps its saved one.)
+    if (state.auth === "out") fresh = true
+    return void boot()
+  }
+  if (state.auth === "in") clearSignedIn()
+}
+
+function clearSignedIn() {
+  navReady = false
+  pendingNav = null
+  set({ auth: "out", authNote: null, chat: null, sessions: [], asks: [], account: null, trust: [], page: "chat", info: null, unsent: null })
+}
+
+function boot(): Promise<void> {
+  // One boot at a time: a sign-in here and the event of it from the extension would be two.
+  booting ??= run().finally(() => (booting = null))
+  return booting
+}
+
+async function run() {
+  navReady = false
   try {
     const status = await invoke<{ signedIn: boolean; fault?: { message: string } | null }>("auth_status")
     if (status.fault) return set({ auth: "fault", authNote: status.fault.message })
@@ -227,24 +342,36 @@ async function boot() {
   }
 }
 
-type Saved = { folder: string | null; sessionId: string | null; mode: PickedMode; draft: string; model: string | null; variant: string | null }
+type Saved = { folder: string | null; sessionId: string | null; mode: PickedMode; draft: string; model: string | null; variant: string | null; sent: Record<string, string> }
 
 async function load() {
   const folder = state.folder
-  if (!folder) return set({ chat: null })
+  if (!folder) {
+    navReady = true
+    pendingNav = null
+    return set({ chat: null })
+  }
   const saved = savedState<Saved>()
   void loadAccount()
   void loadPalette()
   void loadTrust()
   set({ mode: saved.mode ?? state.settings.defaultMode })
   typed = saved.draft ?? ""
+  sent = saved.sent && typeof saved.sent === "object" ? saved.sent : {}
   const rows = await loadSessions()
   const same = !fresh && saved.folder === folder
   const again = same && saved.sessionId ? rows.find((r) => r.id === saved.sessionId) : undefined
   fresh = false
+  // What was asked for meanwhile wins over the saved session; from here on navigation applies at once.
+  const nav = pendingNav
+  pendingNav = null
+  navReady = true
+  if (nav && nav.t !== "account" && (await navigate(nav))) return
   if (again) await openSession(again)
   // A page that was hidden before its first message was sent: the mode and the model picked come back.
   else await newSession(same && !saved.sessionId ? saved : undefined)
+  // The account page opens over the chat, which is there to go back to.
+  if (nav?.t === "account") showAccount()
 }
 
 /** The model a new session starts with from the setting: an id or a name, as the account lists them. */
@@ -329,11 +456,34 @@ export async function loadPalette() {
 export async function loadAccount() {
   try {
     const account = await invoke<Account>("account")
-    set({ account })
+    set({ account, offline: false })
   } catch {
-    // The hint is optional.
+    // The hint is optional; the banner says the service is out of reach.
+    set({ offline: true })
   }
 }
+
+/** The offline banner's Retry: reads the account again, and sends again a message whose turn failed for it. */
+export async function retryConnection() {
+  await loadAccount()
+  const chat = state.chat
+  if (state.offline || !chat?.sessionId || chat.status.kind !== "failed" || chat.status.errorKind !== "offline" || chat.status.unsent) return
+  // A message that never started came back to the box (`unsent`); only one the turn failed on is sent again.
+  const last = [...chat.items].reverse().find((i) => i.kind === "user")
+  const tail = chat.items[chat.items.length - 1]
+  if (!last || last.kind !== "user" || last.declined || (tail?.kind === "error" && tail.retry === false)) return
+  const sessionId = chat.sessionId
+  setChat({ status: { kind: "working", since: Date.now() } }, sessionId)
+  try {
+    await invoke("resend", { directory: chat.directory, sessionId, messageId: last.id, text: null, mode: state.mode === "plan" ? "edits" : state.mode })
+    void refresh(sessionId)
+  } catch (e) {
+    setChat({ status: { kind: "failed", error: message(e) } }, sessionId)
+  }
+}
+
+/** "Choose another model": the composer's picker opens. */
+export const chooseModel = () => set((s) => ({ pickModel: s.pickModel + 1 }))
 
 // ---------------------------------------------------------------------------
 // Sign-in
@@ -362,24 +512,45 @@ export async function cancelSignIn() {
   await invoke("login_cancel").catch(() => undefined)
 }
 
-export async function signOut() {
-  await invoke("logout").catch(() => undefined)
-  set({ auth: "out", chat: null, sessions: [], asks: [], account: null, trust: [], page: "chat" })
+/** Signs out. `expired`: the sign-in is already gone ("Sign in again"): nothing to confirm, and a failed revoke is no reason to stay. */
+export async function signOut(expired = false) {
+  const chat = state.chat
+  if (!expired && (busy.size > 0 || (chat && (chat.status.kind === "working" || chat.status.kind === "retrying" || chat.creating)))) {
+    const ok = await confirm("Sign out?", "Sign out", "Signing out stops running sessions in every VS Code window.")
+    if (!ok) return
+  }
+  try {
+    const done = await invoke<{ signedIn?: boolean } | null>("logout")
+    // Another sign-in (a key in the environment) can stay: then this is not signed out.
+    if (done?.signedIn && !expired) return set({ notice: "You're still signed in: another sign-in on this computer is still in use." })
+  } catch (e) {
+    // The sign-out did not happen: the page stays as it is.
+    if (!expired) return set({ notice: message(e) })
+  }
+  clearSignedIn()
 }
 
 // ---------------------------------------------------------------------------
 // Sessions
 // ---------------------------------------------------------------------------
 
+/** A session opened (or the page loaded again) after a turn that failed for something that stays (a model it can't use, an account refused): the banner explains it again. */
+function trailingError(items: Item[]): Status | null {
+  const last = items[items.length - 1]
+  return last?.kind === "error" && (last.errorKind === "model" || last.errorKind === "access") ? { kind: "failed", error: last.message, errorKind: last.errorKind } : null
+}
+
 function applyOpened(o: Opened) {
-  const busy = o.busy
+  if (o.busy) busy.add(o.session.id)
+  else busy.delete(o.session.id)
+  const busy_ = o.busy
   setChat(
     (c) => ({
       title: o.session.title,
       items: o.view.items,
       queued: o.view.queued ?? [],
       loading: false,
-      status: busy ? (c.status.kind === "working" ? c.status : { kind: "working", since: Date.now() }) : c.status.kind === "failed" ? c.status : { kind: "idle" },
+      status: busy_ ? (c.status.kind === "working" ? c.status : { kind: "working", since: Date.now() }) : c.status.kind === "failed" ? c.status : trailingError(o.view.items) ?? { kind: "idle" },
     }),
     o.session.id
   )
@@ -388,7 +559,7 @@ function applyOpened(o: Opened) {
 
 export async function openSession(row: SessionRow) {
   const directory = row.directory
-  set({ chat: { ...emptyChat(directory), sessionId: row.id, title: row.title, loading: true }, asks: [], sentEditor: null })
+  set({ chat: { ...emptyChat(directory), sessionId: row.id, title: row.title, loading: true }, asks: [], sentEditor: null, unsent: null })
   persist()
   try {
     const o = await invoke<Opened>("open_session", { directory, sessionId: row.id })
@@ -409,7 +580,8 @@ export async function newSession(restore?: Partial<Pick<Saved, "mode" | "model" 
   // The session itself is made by the first message.
   const mode = restore?.mode ?? state.settings.defaultMode
   void loadAccount()
-  set({ chat: emptyChat(directory), asks: [], sentEditor: null, mode, page: "chat" })
+  set({ chat: emptyChat(directory), asks: [], sentEditor: null, unsent: null, mode, page: "chat" })
+  stopAfterCreate = false
   persist()
   try {
     let info = await invoke<Info>("folder_info", { directory })
@@ -426,6 +598,12 @@ export async function newSession(restore?: Partial<Pick<Saved, "mode" | "model" 
   } catch (e) {
     set({ notice: message(e) })
   }
+}
+
+/** "New session" from the page: an empty chat with the message box ready. */
+export async function startNewSession() {
+  await newSession()
+  wantFocus()
 }
 
 let reads = 0
@@ -484,28 +662,36 @@ async function reconcile(sessionId: string) {
 export function editorMention(e: EditorContext): string | null {
   if (!e.file) return null
   const sel = e.selection
-  return `@${e.file}${sel ? ` (lines ${sel.start}${sel.end > sel.start ? `-${sel.end}` : ""})` : ""}`
+  return `${mentionOf(e.file)}${sel ? ` (lines ${sel.start}${sel.end > sel.start ? `-${sel.end}` : ""})` : ""}`
 }
 export const editorKey = (e: EditorContext) => (e.file ? `${e.file}:${e.selection ? `${e.selection.start}-${e.selection.end}` : ""}` : null)
 
 let creating = false
-let lastSent = ""
+/** Stop was pressed while the first message was still making its session: it stops it once the id is known. */
+let stopAfterCreate = false
 
-export async function send(text: string, withEditor: boolean) {
+/** True when the message went (or was handed to the host); false when it was not taken and its text stays in the box. */
+export async function send(text: string, withEditor: boolean): Promise<boolean> {
   const chat = state.chat
-  if (!chat || !text.trim()) return
+  if (!chat || !text.trim()) return false
+  const first = chat.sessionId === null
+  // A second message while the first is making its session has nowhere to go yet: it stays in the box.
+  if (first && creating) {
+    pushOp("restore", text)
+    return false
+  }
   const mention = withEditor ? editorMention(state.editor) : null
   const full = mention ? `${mention}\n\n${text}` : text
-  lastSent = text
-  const first = chat.sessionId === null
+  rememberSent(chat.sessionId ?? NEW, text)
   if (first) {
-    if (creating) return
     creating = true
+    stopAfterCreate = false
+    setChat({ creating: true })
   }
   const running = chat.status.kind === "working" || chat.status.kind === "retrying"
   // A message sent into a running turn waits in its queue: the status stays as it is.
   if (!running) setChat({ status: { kind: "working", since: Date.now() } })
-  if (withEditor) set({ sentEditor: editorKey(state.editor) })
+  const editorSent = withEditor ? editorKey(state.editor) : null
   const info = state.info
   const command = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim())
   const known = command && state.palette?.commands.some((c) => c.name === command[1])
@@ -540,22 +726,40 @@ export async function send(text: string, withEditor: boolean) {
           },
         })
       : await invoke<{ sessionId: string; queued: boolean }>("prompt", { directory: chat.directory, request })
+    // The editor's file counts as sent only now that the message went.
+    if (editorSent && state.chat && (state.chat.sessionId === sessionId || first)) set({ sentEditor: editorSent })
     if (first) adopt(sessionId)
     void refresh(sessionId)
     void reconcile(sessionId)
+    return true
   } catch (e) {
-    set({ draft: { text, n: state.draft.n + 1 } })
-    setChat(running ? {} : { status: { kind: "failed", error: message(e) } })
+    pushOp("restore", text)
+    // `failed.kind` is only known from an event; the text of an unreachable service says it as well.
+    setChat(running ? { stopping: false } : { stopping: false, status: { kind: "failed", error: message(e) } })
+    if (first) stopAfterCreate = false
+    return true
   } finally {
-    if (first) creating = false
+    if (first) {
+      creating = false
+      setChat({ creating: false })
+    }
   }
 }
 
 function adopt(sessionId: string) {
   if (state.chat?.sessionId) return
-  setChat({ sessionId })
+  setChat({ sessionId, creating: false })
+  // The text kept under "new" belongs to this session now.
+  if (sent[NEW] !== undefined) {
+    sent[sessionId] = sent[NEW]!
+    delete sent[NEW]
+  }
   persist()
   void loadSessions()
+  if (stopAfterCreate) {
+    stopAfterCreate = false
+    void interrupt()
+  }
 }
 
 export async function compact() {
@@ -571,11 +775,21 @@ export async function compact() {
 
 export async function interrupt() {
   const chat = state.chat
-  if (!chat?.sessionId) return
+  if (!chat) return
+  if (!chat.sessionId) {
+    // The first message is still making its session: Stop takes effect as soon as the id is known.
+    if (creating) {
+      stopAfterCreate = true
+      setChat({ stopping: true })
+    }
+    return
+  }
   setChat({ stopping: true })
   try {
     await invoke("interrupt", { directory: chat.directory, sessionId: chat.sessionId })
   } catch (e) {
+    // Still running: the button works again.
+    setChat({ stopping: false }, chat.sessionId)
     set({ notice: message(e) })
   }
 }
@@ -587,7 +801,8 @@ export async function cancelQueued(q: Queued) {
     const view = await invoke<View | null>("queue_cancel", { directory: chat.directory, sessionId: chat.sessionId, id: q.id })
     if (view) setChat({ queued: view.queued ?? [] }, chat.sessionId)
     else void refresh(chat.sessionId)
-    set((s) => ({ draft: { text: s.draft.text || q.text, n: s.draft.n + 1 } }))
+    // The message goes back for editing, in front of what is being typed (the desktop does the same).
+    pushOp("edit", q.text)
   } catch (e) {
     set({ notice: message(e) })
   }
@@ -678,21 +893,39 @@ export const setAccount = (account: Account) => set({ account })
 export const dismissNotice = () => set({ notice: null })
 export const addEditor = () => set((s) => ({ optIn: editorKey(s.editor) }))
 export const dismissEditor = () => set((s) => ({ dismissed: editorKey(s.editor) }))
-export const setDraftText = (text: string) => set((s) => ({ draft: { text, n: s.draft.n } }))
 
 // ---------------------------------------------------------------------------
 // Events
 // ---------------------------------------------------------------------------
 
+/** Sessions of this window with a turn running (the open one, and any left running after another was opened). */
+const busy = new Set<string>()
 const ENDS = new Set(["done", "failed", "interrupted"])
 
 function onEvent(e: CoreEvent) {
   const chat = state.chat
+  if ("sessionId" in e) {
+    if (e.type === "started") busy.add(e.sessionId)
+    else if (ENDS.has(e.type) || e.type === "settled") busy.delete(e.sessionId)
+  }
   switch (e.type) {
     case "lagged":
       if (chat?.sessionId && sameFolder(chat.directory, e.directory)) void reconcile(chat.sessionId)
       void loadSessions()
       return
+    case "usage": {
+      // The windows are the account's, whichever session spent them.
+      const { type: _, ...usage } = e
+      set((s) => {
+        const a = s.account
+        if (!a || a.expired) return {}
+        // The windows after the last model call, and the pack that paid it: shown before the account is read again.
+        const packs = withPackUse(a.packs, usage.pack)
+        const win = (w: typeof a.fiveHour, percent: number | null) => (w && percent !== null ? { ...w, percent } : w)
+        return { account: { ...a, packs, fiveHour: win(a.fiveHour, usage.fiveHour), weekly: win(a.weekly, usage.weekly) } }
+      })
+      return
+    }
     case "form":
       if (chat && sameFolder(chat.directory, e.directory)) set((s) => ({ asks: [...s.asks.filter((x) => !(x.type === "form" && x.formId === e.formId)), e] }))
       return
@@ -725,6 +958,12 @@ function onEvent(e: CoreEvent) {
   const here = id === chat.sessionId
   switch (e.type) {
     case "started":
+      set({ offline: false })
+      // The turn began: its message went, nothing is left to put back.
+      if (here && sent[id] !== undefined) {
+        delete sent[id]
+        persist()
+      }
       if (here) setChat((c) => ({ status: c.status.kind === "working" ? c.status : { kind: "working", since: Date.now() }, stopping: false }))
       break
     case "text":
@@ -772,11 +1011,11 @@ function onEvent(e: CoreEvent) {
       }
       // Its asks end with it.
       drop((x) => x.type !== "form" && (x.sessionId === id || x.rootId === id))
-      if (e.type === "failed" && e.unsent) set({ draft: { text: lastSent, n: state.draft.n + 1 } })
+      if (e.type === "failed" && e.unsent) pushOp("restore", sent[id] ?? "")
       setChat({
         live: [],
         stopping: false,
-        status: e.type === "done" ? { kind: "idle" } : e.type === "failed" ? { kind: "failed", error: e.error } : { kind: "stopped" },
+        status: e.type === "done" ? { kind: "idle" } : e.type === "failed" ? { kind: "failed", error: e.error, errorKind: e.kind, unsent: e.type === "failed" && e.unsent === true } : { kind: "stopped" },
       })
       if (e.type === "failed" && e.kind === "auth") void boot()
       void refresh(id)
@@ -786,8 +1025,8 @@ function onEvent(e: CoreEvent) {
     }
     case "refused":
       if (!here) break
-      set({ draft: { text: lastSent, n: state.draft.n + 1 } })
-      setChat({ live: [], stopping: false, status: { kind: "failed", error: e.error } })
+      pushOp("restore", sent[id] ?? "")
+      setChat({ live: [], stopping: false, status: { kind: "failed", error: e.error, errorKind: e.kind } })
       void refresh(id)
       break
     case "settled":

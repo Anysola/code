@@ -29,6 +29,8 @@ const listeners = {
   nav: new Set<(m: Nav) => void>(),
   settings: new Set<(s: Settings) => void>(),
   sessions: new Set<(removed: string[] | "all" | null) => void>(),
+  focus: new Set<() => void>(),
+  auth: new Set<() => void>(),
 }
 
 window.addEventListener("message", (e: MessageEvent) => {
@@ -47,6 +49,13 @@ window.addEventListener("message", (e: MessageEvent) => {
     }
     case "event":
       if (m.event === "core") for (const cb of [...listeners.core]) cb(m.payload as CoreEvent)
+      // After a rename or delete anywhere: the lists are read again (a removed session is found by that read).
+      else if (m.event === "sessionsChanged") for (const cb of [...listeners.sessions]) cb(null)
+      // After a sign-in or sign-out anywhere.
+      else if (m.event === "authChanged") for (const cb of [...listeners.auth]) cb()
+      return
+    case "focus":
+      for (const cb of [...listeners.focus]) cb()
       return
     case "host":
       for (const cb of [...listeners.host]) cb(m.state as HostState, m.message as string | undefined)
@@ -112,6 +121,8 @@ export const onContext = (cb: (c: EditorContext) => void) => subscribe(listeners
 export const onNav = (cb: (m: Nav) => void) => subscribe(listeners.nav, cb)
 export const onSettings = (cb: (s: Settings) => void) => subscribe(listeners.settings, cb)
 export const onSessions = (cb: (removed: string[] | "all" | null) => void) => subscribe(listeners.sessions, cb)
+export const onFocus = (cb: () => void) => subscribe(listeners.focus, cb)
+export const onAuthChanged = (cb: () => void) => subscribe(listeners.auth, cb)
 export const onMention = (cb: (text: string) => void) => subscribe(listeners.mention, cb)
 
 /** What this page keeps across a reload of the window (the last session of its folder, the mode, the model). */

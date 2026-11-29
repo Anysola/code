@@ -5,6 +5,7 @@ import { useEffect, useState } from "react"
 import type { Account as AccountData, CodePack, Device, Window as AccountWindow } from "../../../desktop/src/bridge"
 import { GIFT_URL, leftLine, limitsView, modelNames, NEEDS_PACK, packLow, packPercent, PLANS_URL } from "../../../desktop/src/tokens"
 import { confirm, invoke, openUrl } from "./host"
+import { NoticeBar } from "./Banner"
 import { Icon } from "./Icon"
 import { loadAccount, setAccount, showChat, signOut, useStore } from "./store"
 import { ago, until } from "./util"
@@ -170,7 +171,7 @@ export function AccountPage() {
           {account?.expired ? (
             <Group title="Account">
               <Row label="Your sign-in expired" hint="Sign in again to see your plan, devices and usage">
-                <button className="primary" onClick={() => void signOut()}>Sign in</button>
+                <button className="primary" onClick={() => void signOut(true)}>Sign in</button>
               </Row>
             </Group>
           ) : (
@@ -213,6 +214,7 @@ export function AccountPage() {
           </section>
         </div>
       </div>
+      <NoticeBar />
     </div>
   )
 }
