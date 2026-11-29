@@ -62,6 +62,7 @@ import {
   type Permission,
   type Status,
 } from "./store"
+import { hasPackLeft } from "./tokens"
 import { btn, cn, Counts, DiffView, Kbd, MenuItem, Popover, Spinner, Tooltip, useEscape } from "./ui"
 
 type Tool = Extract<Item, { kind: "tool" }>
@@ -1617,6 +1618,7 @@ const BANNERED = new Set(["limit", "offline", "auth", "model"])
 
 function StatusLine({ open, waiting, streaming }: { open: Open; waiting: boolean; streaming: boolean }) {
   const status: Status = open.status
+  const packPays = useStore((s) => !!s.account && !s.account.expired && hasPackLeft(s.account.packs))
   const doingNow = useMemo(() => doing(open.items), [open.items])
   // A running row right above already names what runs; the line then only keeps the time.
   const last = open.items[open.items.length - 1]
@@ -1653,7 +1655,8 @@ function StatusLine({ open, waiting, streaming }: { open: Open; waiting: boolean
         </div>
       )
     case "failed":
-      if (status.errorKind && BANNERED.has(status.errorKind)) return null
+      // A limit error while a pack is paying isn't banner'd (the box stays open): the line says it.
+      if (status.errorKind && BANNERED.has(status.errorKind) && !(status.errorKind === "limit" && packPays)) return null
       // The failed step's error, read back with the transcript, already says it right above.
       if (last?.kind === "error" && last.message === status.error) return null
       // The same for a summary the model declined: its note (`Couldn’t compact: …`) says it.

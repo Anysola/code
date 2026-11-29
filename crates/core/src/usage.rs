@@ -182,7 +182,7 @@ impl Usage {
                 state.turn += used;
             }
             state.total += used;
-            state.latest = Some(*event);
+            state.latest = Some(event.clone());
             // Saved under the lock, so two calls never store their totals out of order.
             if used > 0.0 {
                 self.save(session_id, state);
@@ -236,7 +236,7 @@ impl Usage {
 fn snapshot(session_id: &str, state: &State) -> UsageSnapshot {
     UsageSnapshot {
         session_id: session_id.to_string(),
-        latest: state.latest,
+        latest: state.latest.clone(),
         turn: state.turn,
         total: state.total,
         turns: state.turns,
@@ -283,6 +283,7 @@ mod tests {
                 resets_at: None,
             },
             weekly: Window::default(),
+            pack: None,
         }
     }
 

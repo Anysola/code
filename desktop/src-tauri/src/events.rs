@@ -320,7 +320,7 @@ mod tests {
         assert_eq!(
             to_json(&event, "/p").unwrap(),
             json!({"type": "usage", "sessionId": "ses_1", "turn": 0.5, "total": 3.0, "turns": 2,
-                   "budget": 10, "fiveHour": null, "weekly": null})
+                   "budget": 10, "fiveHour": null, "weekly": null, "pack": null})
         );
     }
 

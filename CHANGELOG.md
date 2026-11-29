@@ -4,6 +4,14 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## Unreleased
+
+- **Code packs are shown:** if you hold a Code pack, Settings → Usage lists each one with a meter, "412M of 500M
+  tokens left", the date it ends and the models it covers, and the sidebar shows what is left under the two
+  windows. The numbers follow every request a pack pays, without waiting for the next refresh. While a pack has
+  tokens left, a full 5-hour or weekly limit no longer shuts the message box (a failed turn still says why it
+  failed). Nothing changes without a pack.
+
 ## 1.6.1 (2026-11-29)
 
 - **A declined answer is said, not swallowed:** when the model's safety checks decline a request, the turn fails

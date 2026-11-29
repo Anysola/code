@@ -28,6 +28,10 @@ pub(crate) fn usage_json(snapshot: &UsageSnapshot) -> Value {
         "budget": snapshot.budget,
         "fiveHour": snapshot.latest.as_ref().map(|u| u.five_hour.percent),
         "weekly": snapshot.latest.as_ref().map(|u| u.weekly.percent),
+        // The Code pack the last call was paid from, with its totals after it.
+        "pack": snapshot.latest.as_ref().and_then(|u| u.pack.as_ref()).map(|p| json!({
+            "id": p.id, "tokens": p.tokens, "usedTokens": p.used_tokens,
+        })),
     })
 }
 
@@ -170,7 +174,7 @@ pub async fn session_usage(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anysola_core::gateway::limits::{UsageEvent, Window};
+    use anysola_core::gateway::limits::{PackUse, UsageEvent, Window};
 
     #[test]
     fn budgets_out_of_range_or_not_numbers_are_refused_not_cleared() {
@@ -242,7 +246,7 @@ mod tests {
         assert_eq!(
             usage_json(&snapshot),
             json!({"sessionId": "ses_1", "turn": 0.0, "total": 0.0, "turns": 0, "budget": null,
-                   "fiveHour": null, "weekly": null})
+                   "fiveHour": null, "weekly": null, "pack": null})
         );
         snapshot.latest = Some(UsageEvent {
             five_hour: Window {
@@ -254,6 +258,11 @@ mod tests {
                 ..Default::default()
             },
             five_hour_percent_used: 1.5,
+            pack: Some(PackUse {
+                id: "pk_1".into(),
+                tokens: 500_000_000,
+                used_tokens: 88_000_000,
+            }),
         });
         snapshot.turn = 1.5;
         snapshot.total = 4.0;
@@ -262,7 +271,8 @@ mod tests {
         assert_eq!(
             usage_json(&snapshot),
             json!({"sessionId": "ses_1", "turn": 1.5, "total": 4.0, "turns": 2, "budget": 20,
-                   "fiveHour": 42, "weekly": 7})
+                   "fiveHour": 42, "weekly": 7,
+                   "pack": {"id": "pk_1", "tokens": 500_000_000, "usedTokens": 88_000_000}})
         );
     }
 }

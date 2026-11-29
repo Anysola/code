@@ -32,7 +32,7 @@ import {
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
-import type { SessionRow, Window as AccountWindow } from "./bridge"
+import type { CodePack, SessionRow, Window as AccountWindow } from "./bridge"
 import { askDelete, FEEDBACK, flushDeletes, HELP, RELEASES, showShortcuts, useChrome } from "./chrome"
 import { capitalize } from "./composer"
 import { exportSession, SidebarToggle } from "./header"
@@ -73,6 +73,7 @@ import {
   TitleBar,
   Tooltip,
 } from "./ui"
+import { formatTokens, leftLine, packLow, packPercent, tokensLeft } from "./tokens"
 import { BranchName, worktreeTrouble } from "./worktree"
 
 /** A session's folder as the window names it: the app's own folder is "No project". */
@@ -703,7 +704,7 @@ function AccountRow() {
     close()
     openExternal(url)
   }
-  const meters = account.fiveHour || account.weekly
+  const meters = account.fiveHour || account.weekly || account.packs.length > 0
   return (
     <div className="px-2 pt-1 pb-3">
       <div className="relative">
@@ -786,9 +787,31 @@ function AccountRow() {
         >
           <WindowMeter label="5-hour" window={account.fiveHour} />
           <WindowMeter label="Weekly" window={account.weekly} />
+          {account.packs.map((p) => (
+            <PackMeter key={p.id} pack={p} />
+          ))}
         </button>
       )}
     </div>
+  )
+}
+
+/** A Code pack under the windows: tokens left, and the share used. */
+function PackMeter({ pack }: { pack: CodePack }) {
+  const percent = packPercent(pack)
+  return (
+    <span className="flex flex-col gap-1" title={leftLine(pack)}>
+      <span className="text-2xs flex justify-between text-muted">
+        <span>Code pack</span>
+        <span className="tabular-nums">{formatTokens(tokensLeft(pack))} left</span>
+      </span>
+      <span className="block h-1 overflow-hidden rounded-full bg-default">
+        <span
+          className={cn("block h-full rounded-full", packLow(pack) ? "bg-warning" : "bg-foreground/70")}
+          style={{ width: `${percent}%` }}
+        />
+      </span>
+    </span>
   )
 }
 

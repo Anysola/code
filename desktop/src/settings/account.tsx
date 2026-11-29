@@ -1,9 +1,10 @@
 /** The account's sections: Account (plan, devices), Usage (limits, resets, requests), Billing. */
 import { useEffect, useState } from "react"
 
-import type { Account, Usage, Window as AccountWindow } from "../bridge"
+import type { Account, CodePack, Usage, Window as AccountWindow } from "../bridge"
 import { capitalize } from "../composer"
 import { currentBridge, loadAccount, requireSignIn, setAccount, signOut, useStore } from "../store"
+import { leftLine, modelNames, packLow, packPercent } from "../tokens"
 import { ago, btn, cn, resetsIn } from "../ui"
 import { Confirm, day, Group, LinkRow, Loaded, message, Row, Section, Segmented, useLoad, Value } from "./controls"
 
@@ -141,6 +142,7 @@ export function UsageSection() {
       ) : (
         <>
           <Limits account={account} />
+          {account && account.packs.length > 0 && <Packs packs={account.packs} />}
           {account?.event && <Promotion event={account.event} />}
           {account && <Bank account={account} />}
           <Requests />
@@ -196,6 +198,46 @@ function Meter({ label, window: w, blocking }: { label: string; window: AccountW
         </span>
       )}
     </Row>
+  )
+}
+
+/** Code packs: tokens on named models until a date, outside the windows. Nothing without one. */
+function Packs({ packs }: { packs: CodePack[] }) {
+  const known = useStore((s) => s.open?.info?.models)
+  return (
+    <Group
+      label="Code packs"
+      note="Tokens for Anysola Code on the models named. Your plan’s limits are used first where they cover the model."
+    >
+      {packs.map((p) => {
+        const percent = packPercent(p)
+        const low = packLow(p)
+        const label = leftLine(p)
+        const ends = p.expiresAt ? Date.parse(p.expiresAt) : null
+        const names = modelNames(p.models, known).join(", ")
+        return (
+          <Row
+            key={p.id}
+            label={label}
+            hint={[ends !== null ? `until ${day(ends)}` : "doesn’t expire", names].filter(Boolean).join(" · ")}
+          >
+            <span
+              className="block h-1 w-32 overflow-hidden rounded-full bg-default"
+              role="meter"
+              aria-label={label}
+              aria-valuenow={Math.round(percent)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <span
+                className={cn("block h-full rounded-full", low ? "bg-warning" : "bg-foreground/70")}
+                style={{ width: `${percent}%` }}
+              />
+            </span>
+          </Row>
+        )
+      })}
+    </Group>
   )
 }
 

@@ -79,6 +79,7 @@ import type {
   ApplyCheck,
   ForkRestore,
   Account,
+  CodePack,
   AgentConfig,
   BackgroundCommand,
   Bridge,
@@ -422,15 +423,36 @@ const info: Info = {
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
+/** The packs the `?state=` picks: `pack` (windows full, one pack), `packs` (two), `pack-low` (one nearly used up). */
+function packsFor(state: string): CodePack[] {
+  const pack = (id: string, models: string[], tokens: number, usedTokens: number, days: number): CodePack => ({
+    id,
+    models,
+    tokens,
+    usedTokens,
+    expiresAt: iso(now + days * 86_400_000),
+  })
+  if (state === "pack") return [pack("pk_1", ["claude-sonnet-5-5"], 500_000_000, 88_000_000, 7)]
+  if (state === "packs")
+    return [
+      pack("pk_1", ["claude-sonnet-5-5", "claude-haiku-5-5"], 500_000_000, 312_000_000, 4),
+      pack("pk_2", ["claude-opus-5-5"], 1_500_000_000, 120_000_000, 21),
+    ]
+  if (state === "pack-low") return [pack("pk_1", ["claude-sonnet-5-5"], 500_000_000, 478_000_000, 2)]
+  return []
+}
+
 function accountFor(state: string, bank: number): Account {
-  const limited = state === "limited" || state === "crowded"
+  const limited = state === "limited" || state === "crowded" || state === "pack"
   return {
     expired: false,
-    plan: "pro",
+    plan: state === "pack" || state === "pack-low" || state === "packs" ? "free" : "pro",
     included: true,
+    packs: packsFor(state),
     fiveHour: { percent: limited ? 100 : 34, resetsAt: iso(now + (limited ? 1.2 : 2.4) * 3_600_000) },
     weekly: { percent: limited ? 61 : 12, resetsAt: iso(now + 4 * 86_400_000) },
-    blockedBy: limited ? "five_hour" : null,
+    // A pack holder is never shut out: the gateway reports no blocking window.
+    blockedBy: limited && state !== "pack" ? "five_hour" : null,
     bank: [
       { id: "rst_1", expiresAt: iso(now + 9 * 86_400_000), scope: "five_hour" as const },
       { id: "rst_2", expiresAt: iso(now + 23 * 86_400_000), scope: "both" as const },
@@ -1666,13 +1688,26 @@ export function mockBridge(): Bridge {
   const spent = new Map<string, { turn: number; total: number; turns: number }>([
     ["ses_pricing", { turn: 1.2, total: Number(params.get("spent")) || 6.4, turns: 5 }],
   ])
+  /** The account as the server would read it again after the mock turns spent pack tokens. */
+  const withPackSpent = (a: Account): Account =>
+    a.expired ? a : { ...a, packs: a.packs.map((p) => ({ ...p, usedTokens: p.usedTokens + (packSpent.get(p.id) ?? 0) })) }
   const usageOf = (sessionId: string): SessionUsage => {
     const used = spent.get(sessionId) ?? { turn: 0, total: 0, turns: 0 }
-    return { sessionId, ...used, budget: budgets.get(sessionId) ?? null, fiveHour: info.fiveHour ?? null, weekly: null }
+    return { sessionId, ...used, budget: budgets.get(sessionId) ?? null, fiveHour: info.fiveHour ?? null, weekly: null, pack: null }
   }
-  /** As the core: a turn takes its share, and the window hears of it. */
+  /** Tokens the mock turns took from each pack of the `?state=` (a turn takes 4M). */
+  const packSpent = new Map<string, number>()
+  /** As the core: a turn takes its share, and the window hears of it. A pack holder's turn is
+   * paid by the pack: the windows take nothing and the event names the pack. */
   const spend = (sessionId: string) => {
     const was = spent.get(sessionId) ?? { turn: 0, total: 0, turns: 0 }
+    const pack = packsFor(state)[0]
+    if (pack) {
+      const used = Math.min(pack.tokens + 2_000_000, pack.usedTokens + (packSpent.get(pack.id) ?? 0) + 4_000_000)
+      packSpent.set(pack.id, used - pack.usedTokens)
+      emit({ type: "usage", ...usageOf(sessionId), turn: 0, pack: { id: pack.id, tokens: pack.tokens, usedTokens: used } })
+      return
+    }
     spent.set(sessionId, { turn: 1.2, total: Math.round((was.total + 1.2) * 10) / 10, turns: was.turns + 1 })
     emit({ type: "usage", ...usageOf(sessionId) })
   }
@@ -2199,7 +2234,7 @@ export function mockBridge(): Bridge {
     },
     async account() {
       if (state === "offline") throw new Error("Couldn’t reach api.anysola.com.")
-      return accountFor(state, bank)
+      return withPackSpent(accountFor(state, bank))
     },
     async updateCheck() {
       return state === "update" || state === "updating"
@@ -2547,7 +2582,7 @@ export function mockBridge(): Bridge {
     limitsRedeem: () =>
       settle("limitsRedeem", () => {
         bank = Math.max(0, bank - 1)
-        const a = accountFor(state, bank)
+        const a = withPackSpent(accountFor(state, bank))
         if (a.expired) return a
         return { ...a, fiveHour: a.fiveHour && { ...a.fiveHour, percent: 0 }, blockedBy: null }
       }),

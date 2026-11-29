@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --port 5620 --strictPort",
     "build": "tsc --noEmit && vite build",
+    "test": "node --test tests/",
     "tauri": "tauri"
   },
   "dependencies": {

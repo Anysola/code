@@ -168,6 +168,7 @@ mod tests {
                         percent: 18,
                         resets_at: None
                     },
+                    pack: None,
                 })),
                 Block::Usage(None),
                 Block::Event(SseEvent {

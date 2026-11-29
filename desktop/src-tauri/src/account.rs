@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use anysola_core::gateway::account::Method;
-use anysola_core::gateway::limits::Limits;
+use anysola_core::gateway::limits::{Limits, Pack};
 
 use anysola_core::gateway::{Gateway, Token, env_token};
 use serde_json::{Value, json};
@@ -135,6 +135,25 @@ pub(crate) fn account_json(body: &Value) -> Value {
                 .collect()
         })
         .unwrap_or_default();
+    // Active Code packs: with the limits, or beside them. An old server sends none.
+    let now_packs = Pack::list_from_wire(
+        limits
+            .and_then(|l| l.get("packs"))
+            .or_else(|| body.get("packs")),
+    );
+    let packs: Vec<Value> = now_packs
+        .iter()
+        .filter(|p| p.expires_at.is_none_or(|at| at > now))
+        .map(|p| {
+            json!({
+                "id": p.id,
+                "models": p.models,
+                "tokens": p.tokens,
+                "usedTokens": p.used_tokens,
+                "expiresAt": p.expires_at.map(anysola_core::time::iso),
+            })
+        })
+        .collect();
     let blocked = limits
         .and_then(|l| l.get("blockedBy"))
         .and_then(Value::as_str)
@@ -153,11 +172,12 @@ pub(crate) fn account_json(body: &Value) -> Value {
     json!({
         "expired": false,
         "plan": body.get("plan"),
-        "included": !body.get("access").is_some_and(Value::is_null),
+        "included": !body.get("access").is_some_and(Value::is_null) || !packs.is_empty(),
         "fiveHour": limits.and_then(|l| l.get("fiveHour")),
         "weekly": limits.and_then(|l| l.get("weekly")),
         "blockedBy": blocked,
         "bank": bank,
+        "packs": packs,
         "requestsToday": body.pointer("/usageToday/requests").and_then(Value::as_f64).map(|n| n as u64),
         "event": event,
     })
@@ -368,11 +388,47 @@ mod tests {
             account["event"],
             json!({"mode": "unlimited", "label": "Launch week", "until": null})
         );
+        assert_eq!(account["packs"], json!([]), "an old server sends no packs");
         let plain = account_json(&json!({"plan": "free", "access": null, "event": null}));
         assert_eq!(plain["included"], false);
+        assert_eq!(plain["packs"], json!([]));
         assert_eq!(plain["event"], Value::Null);
         assert_eq!(plain["bank"], json!([]));
         assert_eq!(plain["requestsToday"], Value::Null);
+    }
+
+    #[test]
+    fn packs_reach_the_account_while_active() {
+        let pack = |id: &str, used: u64, expires: &str| {
+            json!({"id": id, "models": ["claude-sonnet-5-5"], "tokens": 500_000_000u64,
+                   "usedTokens": used, "expiresAt": expires})
+        };
+        let held = account_json(&json!({
+            "plan": "free", "access": "paid",
+            "limits": {"allowed": true, "blockedBy": null,
+                       "fiveHour": {"percent": 100, "resetsAt": null},
+                       "weekly": {"percent": 100, "resetsAt": null},
+                       "packs": [pack("late", 1, "2099-12-20T00:00:00Z"),
+                                 pack("soon", 88_000_000, "2099-12-06T00:00:00Z"),
+                                 pack("gone", 2, "2000-01-01T00:00:00Z")]}
+        }));
+        assert_eq!(held["blockedBy"], Value::Null);
+        assert_eq!(
+            held["packs"],
+            json!([
+                {"id": "soon", "models": ["claude-sonnet-5-5"], "tokens": 500_000_000u64,
+                 "usedTokens": 88_000_000u64, "expiresAt": "2099-12-06T00:00:00.000Z"},
+                {"id": "late", "models": ["claude-sonnet-5-5"], "tokens": 500_000_000u64,
+                 "usedTokens": 1, "expiresAt": "2099-12-20T00:00:00.000Z"}
+            ])
+        );
+        // A pack holder on a plan without Code still has it.
+        let only = account_json(&json!({
+            "plan": "free", "access": null,
+            "packs": [pack("one", 0, "2099-12-06T00:00:00Z")]
+        }));
+        assert_eq!(only["included"], true);
+        assert_eq!(only["packs"].as_array().unwrap().len(), 1);
     }
 
     #[test]

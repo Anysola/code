@@ -51,6 +51,7 @@ import {
 } from "./bridge"
 import { getPrefs, loadPrefs, onPrefsFailure, setPref } from "./prefs"
 import { revealing } from "./reveal"
+import { withPackUse } from "./tokens"
 import { folderKey, onBeforeClose, runBeforeClose, sameFolder } from "./ui"
 
 export type { Mode }
@@ -2761,7 +2762,14 @@ function onEvent(e: CoreEvent) {
       break
     case "usage": {
       const { type: _, ...usage } = e
-      set((s) => ({ usage: { ...s.usage, [id]: usage } }))
+      set((s) => {
+        // A request a Code pack paid: its tokens left follow at once, before the account is read again.
+        const packs = s.account && !s.account.expired ? withPackUse(s.account.packs, usage.pack) : null
+        return {
+          usage: { ...s.usage, [id]: usage },
+          ...(packs && s.account && !s.account.expired && packs !== s.account.packs ? { account: { ...s.account, packs } } : {}),
+        }
+      })
       if (here && e.fiveHour !== null) setOpen((o) => ({ info: o.info && { ...o.info, fiveHour: e.fiveHour } }), id)
       break
     }
