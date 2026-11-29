@@ -114,9 +114,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: linux-x64, os: ubuntu-24.04, exe: "" }
-          - { target: linux-arm64, os: ubuntu-24.04-arm, exe: "" }
-          - { target: win32-x64, os: windows-2025, exe: ".exe" }
+          # Linux hosts are built in manylinux_2_28 (glibc 2.28): the extension runs where the folder is,
+          # Remote-SSH servers included (RHEL 8/9, Debian 11, Ubuntu 20.04), and a host built on the runner
+          # would need the runner's glibc. Pinned by digest (tag 2026.11.14-1).
+          - { target: linux-x64, os: ubuntu-24.04, exe: "", image: "quay.io/pypa/manylinux_2_28_x86_64@sha256:d086f64cddcace250ef0f0073583c51b8298159303290a730c9f59bd91edfd2c" }
+          - { target: linux-arm64, os: ubuntu-24.04-arm, exe: "", image: "quay.io/pypa/manylinux_2_28_aarch64@sha256:34a5e614a4eb26f73f8bf44cbbf2acf8011620453d03ea35a58537bb3cde44de" }
+          - { target: win32-x64, os: windows-2025, exe: ".exe", image: "" }
     name: vscode (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     defaults:
@@ -133,11 +136,32 @@ jobs:
         with:
           node-version: "24"
       - name: Host
+        if: matrix.image == ''
         env:
           ANYSOLA_VERSION: ${{ needs.version.outputs.version }}
           CARGO_PROFILE_RELEASE_LTO: "true"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
         run: cargo build --locked --release --manifest-path vscode/host/Cargo.toml
+      - name: Host (glibc 2.28)
+        if: matrix.image != ''
+        env:
+          ANYSOLA_VERSION: ${{ needs.version.outputs.version }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/w" -w /w -e ANYSOLA_VERSION -e RUST_VERSION \
+            -e CARGO_PROFILE_RELEASE_LTO=true -e CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 "$IMAGE" bash -euo pipefail -c '
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION"
+              . "$HOME/.cargo/env"
+              cargo build --locked --release --manifest-path vscode/host/Cargo.toml
+              chown -R "'"$(id -u):$(id -g)"'" vscode/host/target'
+          bin=vscode/host/target/release/anysola-code-host
+          # Nothing above glibc 2.28 that is required (a weak symbol is looked up at run time).
+          newest=$(readelf -V "$bin" | awk '/Name: GLIBC_/ && $5 != "WEAK" {print $3}' | sed 's/GLIBC_//' | sort -V | tail -1)
+          echo "newest required glibc: $newest"
+          test "$(printf '%s\n2.28\n' "$newest" | sort -V | tail -1)" = "2.28"
+          # And it really starts on a glibc 2.28 system.
+          docker run --rm -v "$PWD/$bin:/host:ro" "$IMAGE" /host --version
       - name: Package
         env:
           ANYSOLA_VERSION: ${{ needs.version.outputs.version }}
@@ -231,6 +255,11 @@ jobs:
     runs-on: ubuntu-24.04
     environment: release
     steps:
+      # Before the packages: checkout cleans the folder it checks out into.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: vscode-*
@@ -239,19 +268,27 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
-      - name: Publish
+      - name: Marketplace
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           ls -la vscode
           test "$(ls vscode/*.vsix | wc -l)" -eq 3
           if [ -n "$VSCE_PAT" ]; then
-            npx --yes @vscode/vsce@4.1.1 publish --skip-duplicate --packagePath vscode/*.vsix
+            bash .github/scripts/marketplace-publish.sh "$VERSION" vscode
           else
             echo "::warning::VSCE_PAT is not set: the Marketplace was skipped"
           fi
+      - name: Open VSX
+        # Its own step, and not fatal: a dead Open VSX token must not hide the Marketplace's result.
+        # Re-send later with the vscode-publish workflow.
+        continue-on-error: true
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          set -euo pipefail
           if [ -n "$OVSX_PAT" ]; then
             # The namespace is made once; later runs find it there.
             npx --yes ovsx@1.4.0 create-namespace anysola 2>&1 | tee ns.log || grep -qi "already exists" ns.log

@@ -50,22 +50,33 @@ const server = createServer((c) => {
   const out = (m) => c.write(JSON.stringify(m) + "\n")
   out.raw = (d) => c.write(d)
   c.on("error", () => {})
-  let hello = false
+  // none -> challenged (hello read, challenge sent) -> in (auth checked)
+  let stage = "none"
+  let ours = ""
   const rl = createInterface({ input: c })
   rl.on("line", async (line) => {
     const m = JSON.parse(line)
-    if (!hello) {
-      if (m.hello?.token !== token || m.hello?.protocol !== 1) return c.destroy()
-      hello = true
+    const mode = process.env.FAKE_PROOF
+    if (stage === "none") {
+      // The token never comes over the connection.
+      if ("token" in (m.hello ?? {}) || m.hello?.protocol !== 2 || !/^[0-9a-f]{64}$/.test(m.hello?.nonce ?? "")) return c.destroy()
+      stage = "challenged"
       await sleep(Number(process.env.FAKE_READY_DELAY ?? 0))
-      clients.add(out)
-      const proof = createHmac("sha256", token).update(String(m.hello.nonce)).digest("hex")
-      const mode = process.env.FAKE_PROOF
       if (process.env.FAKE_PRE === "1") {
         out({ event: "core", payload: { type: "notice", message: "before ready" } })
         out({ req: 1, kind: "opener.url", args: { url: "https://example.com/" } })
       }
-      return out({ event: "ready", payload: { version, protocol: 1, ...(mode === "none" ? {} : { proof: mode === "wrong" ? "0".repeat(64) : proof }) } })
+      if (mode === "skip") return out({ event: "ready", payload: { version, protocol: 2 } })
+      ours = randomBytes(32).toString("hex")
+      const proof = createHmac("sha256", token).update(`host:${m.hello.nonce}`).digest("hex")
+      return out({ event: "challenge", payload: { protocol: 2, nonce: ours, ...(mode === "none" ? {} : { proof: mode === "wrong" ? "0".repeat(64) : proof }) } })
+    }
+    if (stage === "challenged") {
+      const want = createHmac("sha256", token).update(`client:${ours}`).digest("hex")
+      if (m.auth?.proof !== want) return c.destroy()
+      stage = "in"
+      clients.add(out)
+      return out({ event: "ready", payload: { version, protocol: 2 } })
     }
     if (m.re !== undefined) return asks.get(m.re)?.("ok" in m ? m.ok : { err: m.err })
     void run(m, out)
@@ -123,7 +134,7 @@ async function splitWrite(out, data, at) {
 
 server.listen(sock, () => {
   const file = join(dir, "host.json.tmp")
-  writeFileSync(file, JSON.stringify({ protocol: 1, version, pid: process.pid, endpoint: sock, token }))
+  writeFileSync(file, JSON.stringify({ protocol: 2, version, pid: process.pid, endpoint: sock, token }))
   renameSync(file, join(dir, "host.json"))
   process.stderr.write("fake host up\n")
 })

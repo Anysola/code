@@ -480,9 +480,21 @@ pub async fn authorize_external(ctx: &ToolContext, targets: &[&Target]) -> Resul
     .await
 }
 
+/// The VS Code host's key is never read or searched by a tool ([`crate::paths::is_host_key`]).
+pub fn refuse_host_key(path: &Path) -> Result<(), ToolError> {
+    if crate::paths::is_host_key(path) {
+        return Err(ToolError::execution(format!(
+            "{} is Anysola Code's own key and is never read by a tool.",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Resolves a path to read, asking `external_directory` (when outside) and then `read`.
 pub async fn authorize_read(ctx: &ToolContext, input: &str) -> Result<Target, ToolError> {
     let target = resolve(ctx, input, None);
+    refuse_host_key(&target.absolute)?;
     authorize_external(ctx, &[&target]).await?;
     ctx.ask(PermissionRequest {
         action: "read".into(),

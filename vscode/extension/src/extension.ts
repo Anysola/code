@@ -166,11 +166,16 @@ function startHost(): void {
     home: homedir(),
     onMismatch: (running, bundled) => {
       out.appendLine(`A running agent is ${running}, this extension has ${bundled}.`)
-      setState("starting", "Waiting for the other Anysola Code windows to close.")
+      // The running agent belongs to another version: other windows may use it, so it is not
+      // stopped from here. It stops by itself 30 s after its last window closes or reloads.
+      setState(
+        "starting",
+        `Anysola Code was updated. The previous version's agent (${running}) is still running; this window switches to the new one when it stops, about 30 seconds after the last window using it closes or reloads.`
+      )
       if (mismatchShown) return
       mismatchShown = true
       void vscode.window.showInformationMessage(
-        "Anysola Code was updated. Close the other VS Code windows that use it (or reload them) to start the new version."
+        "Anysola Code was updated. If other VS Code windows use it, reload them to start the new version."
       )
     },
     onEvent: (event, payload) => {

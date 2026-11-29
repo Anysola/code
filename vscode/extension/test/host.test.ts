@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn, type ChildProcess } from "node:child_process"
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import * as path from "node:path"
 import { after } from "node:test"
@@ -198,14 +198,14 @@ test("a wrong token is refused and nothing is used", async () => {
   assert.ok(seen.logs.join("").includes("did not accept"))
 })
 
-for (const mode of ["wrong", "none"]) {
-  test(`a host whose ready carries a ${mode} proof is not used`, async () => {
+for (const mode of ["wrong", "none", "skip"]) {
+  test(`a host whose challenge has a ${mode} proof is not used`, async () => {
     const h = home()
     serve(h, { FAKE_PROOF: mode, FAKE_PRE: "1" })
     await until(() => readInfo(h) !== null)
     const { host, seen } = make(h, {}, undefined, { binary: "/nonexistent/anysola-code-host", args: [] })
     await assert.rejects(host.start(), /could not start/)
-    assert.ok(seen.logs.join("").includes("did not prove"))
+    assert.ok(/did not prove|before proving/.test(seen.logs.join("")), seen.logs.join(""))
     // Nothing it sent before (or with) its failed proof was acted on.
     assert.equal(seen.requests.length, 0)
     assert.equal(seen.events.length, 0)
@@ -244,6 +244,20 @@ test("a binary that dies with another code while we wait is a failure", async ()
   const h = home()
   const { host } = make(h, { EXIT_CODE: "9" }, undefined, { args: [exit3] })
   await assert.rejects(host.start(), /exited with code 9/)
+})
+
+test("a start that finds the lock held (an old agent still exiting) is tried again once the lock is free", async () => {
+  const h = home()
+  // The old agent: its host.json is gone, its lock still held for a moment.
+  const dir = path.join(h, ".anysola-vscode")
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(path.join(dir, "host.lock"), "")
+  setTimeout(() => rmSync(path.join(dir, "host.lock"), { force: true }), 1500).unref()
+  const { host, seen } = make(h, {}, undefined, { spawnWaitMs: 8000 })
+  await host.start()
+  assert.equal(host.alive, true)
+  assert.ok(seen.logs.join("").includes("trying again"), seen.logs.join(""))
+  process.kill(readInfo(h)!.info.pid, "SIGTERM")
 })
 
 test("a host that never starts is given up on after the wait", async () => {

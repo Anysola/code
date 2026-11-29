@@ -169,6 +169,55 @@ impl Paths {
     }
 }
 
+/// Whether `path` is the VS Code host's key (`host.json` of an app data folder, or its temp copy
+/// `host.json.<pid>.tmp`): with it, anything that can reach the host's socket drives the host
+/// (an unsandboxed terminal, settings, answers to its own asks). The agent's read and search tools
+/// never return it, whatever the permission rules say; the shell sandbox hides it too.
+pub fn is_host_key(path: &Path) -> bool {
+    // By the file itself, so a link to it (made in the project by a sandboxed command) is the
+    // key too: the real path, and on Unix the same file under another name.
+    let real = |p: &Path| canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let named = |p: &Path| {
+        let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+            return false;
+        };
+        let lower = name.to_ascii_lowercase();
+        lower == "host.json" || (lower.starts_with("host.json.") && lower.ends_with(".tmp"))
+    };
+    let same = |a: &Path, b: &Path| {
+        if cfg!(windows) {
+            a.to_string_lossy()
+                .eq_ignore_ascii_case(&b.to_string_lossy())
+        } else {
+            a == b
+        }
+    };
+    let home = home_dir();
+    let dirs: Vec<PathBuf> = APP_DATA_DIRS.iter().map(|d| home.join(d)).collect();
+    let in_data_dir = |p: &Path| {
+        named(p)
+            && p.parent().is_some_and(|parent| {
+                let parent_real = real(parent);
+                dirs.iter()
+                    .any(|d| same(parent, d) || same(&parent_real, &real(d)))
+            })
+    };
+    if in_data_dir(path) || in_data_dir(&real(path)) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(meta) = std::fs::metadata(path) {
+            return dirs.iter().any(|d| {
+                std::fs::metadata(d.join("host.json"))
+                    .is_ok_and(|key| key.dev() == meta.dev() && key.ino() == meta.ino())
+            });
+        }
+    }
+    false
+}
+
 pub(crate) fn home_dir() -> PathBuf {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     env::var_os(var)

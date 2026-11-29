@@ -55,6 +55,7 @@ pub fn files<'a>(
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
         .map(ignore::DirEntry::into_path)
+        .filter(|path| !crate::paths::is_host_key(path))
 }
 
 /// Sets the flag when dropped, so an abandoned blocking search winds down.

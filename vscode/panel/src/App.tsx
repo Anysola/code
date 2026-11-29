@@ -22,7 +22,7 @@ export function App() {
   const folder = useStore((s) => s.folder)
   const page = useStore((s) => s.page)
   if (host === "crashed") return <HostDown />
-  if (host === "starting" || auth === "loading") return <Center><Dots /></Center>
+  if (host === "starting" || auth === "loading") return <Starting />
   if (auth === "out") return <SignIn />
   if (auth === "fault") return <Fault />
   if (!folder)
@@ -36,6 +36,18 @@ export function App() {
 }
 
 const Center = ({ children }: { children: React.ReactNode }) => <div className="center">{children}</div>
+
+/** Dots, and why it is taking long when the extension says (an update waiting for the old agent). */
+function Starting() {
+  const message = useStore((s) => (s.host === "starting" ? s.hostMessage : null))
+  return (
+    <Center>
+      <Dots />
+      {message && <div className="muted small">{message}</div>}
+      {message && <button className="secondary" onClick={() => command("showLog")}>Show Log</button>}
+    </Center>
+  )
+}
 
 function HostDown() {
   const message = useStore((s) => s.hostMessage)

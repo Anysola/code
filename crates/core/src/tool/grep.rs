@@ -242,6 +242,7 @@ impl Tool for GrepTool {
             let input: Input = parse_input(self.name(), &def().input_schema, input)?;
             let shown_path = input.path.as_deref().unwrap_or(".");
             let target = access::resolve(ctx, shown_path, None);
+            access::refuse_host_key(&target.absolute)?;
             access::authorize_external(ctx, &[&target]).await?;
             ctx.ask(PermissionRequest {
                 action: self.name().into(),

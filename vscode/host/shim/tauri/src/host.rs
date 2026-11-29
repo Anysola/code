@@ -444,39 +444,86 @@ impl AppHandle {
     }
 }
 
-/// The hello a client starts with: `{"hello":{"token":"…","protocol":1,"nonce":"<64 hex>"}}`.
-/// Returns the proof of the host's own knowledge of the token, for the `ready` the client gets:
-/// HMAC-SHA256 keyed with the token over the nonce, so a squatter of a stale endpoint that
-/// never read `host.json` cannot answer.
-fn hello_proof(line: &[u8], token: &str) -> Option<String> {
+/// This protocol's number: in `host.json`, the hello, the challenge and `ready`.
+pub const PROTOCOL: u64 = 2;
+
+/// What a proof is computed over: who proves (`host` or `client`), then the other side's nonce.
+/// The token itself never goes over the connection, so an endpoint that is not ours (a stale
+/// name re-created by someone else) learns nothing it could prove with.
+fn proof(token: &str, who: &str, nonce: &str) -> String {
+    endpoint::hmac_sha256_hex(token.as_bytes(), format!("{who}:{nonce}").as_bytes())
+}
+
+fn is_nonce(nonce: &str) -> bool {
+    nonce.len() == 64 && nonce.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The client's nonce from its hello `{"hello":{"protocol":2,"nonce":"<64 hex>"}}`.
+fn hello_nonce(line: &[u8]) -> Option<String> {
     let message = serde_json::from_slice::<Value>(line).ok()?;
     let hello = &message["hello"];
     let nonce = hello["nonce"].as_str()?;
-    let nonce_ok = nonce.len() == 64 && nonce.bytes().all(|b| b.is_ascii_hexdigit());
-    let token_ok = hello["token"]
-        .as_str()
-        .is_some_and(|given| endpoint::same_token(given, token));
-    (hello["protocol"] == 1 && nonce_ok && token_ok)
-        .then(|| endpoint::hmac_sha256_hex(token.as_bytes(), nonce.as_bytes()))
+    (hello["protocol"] == PROTOCOL && is_nonce(nonce)).then(|| nonce.to_string())
+}
+
+/// Whether `{"auth":{"proof":"<hex>"}}` proves the client knows the token, over our nonce.
+fn auth_ok(line: &[u8], token: &str, nonce: &str) -> bool {
+    serde_json::from_slice::<Value>(line)
+        .ok()
+        .and_then(|m| m["auth"]["proof"].as_str().map(str::to_owned))
+        .is_some_and(|given| endpoint::same_token(&given, &proof(token, "client", nonce)))
+}
+
+/// One line of the handshake: at most [`HELLO_MAX`] bytes, within [`HELLO_WAIT`].
+async fn handshake_line(reader: &mut BufReader<Reader>) -> Option<Vec<u8>> {
+    let mut line = Vec::new();
+    let read = tokio::time::timeout(
+        HELLO_WAIT,
+        (&mut *reader).take(HELLO_MAX).read_until(b'\n', &mut line),
+    )
+    .await;
+    (matches!(read, Ok(Ok(n)) if n > 0) && line.last() == Some(&b'\n')).then_some(line)
+}
+
+/// The handshake of `vscode/PROTOCOL.md`: hello (client nonce) → challenge (host proof + host
+/// nonce) → auth (client proof). True once both sides have shown they know the token.
+async fn handshake(reader: &mut BufReader<Reader>, writer: &mut Writer, token: &str) -> bool {
+    let Some(hello) = handshake_line(reader).await else {
+        return false;
+    };
+    let Some(theirs) = hello_nonce(&hello) else {
+        return false;
+    };
+    let Ok(ours) = endpoint::random_hex(32) else {
+        return false;
+    };
+    let challenge = json!({"event": "challenge", "payload": {
+        "protocol": PROTOCOL,
+        "proof": proof(token, "host", &theirs),
+        "nonce": ours,
+    }});
+    let mut bytes = challenge.to_string().into_bytes();
+    bytes.push(b'\n');
+    let sent = tokio::time::timeout(HELLO_WAIT, async {
+        writer.write_all(&bytes).await?;
+        writer.flush().await
+    })
+    .await;
+    if !matches!(sent, Ok(Ok(()))) {
+        return false;
+    }
+    let Some(auth) = handshake_line(reader).await else {
+        return false;
+    };
+    auth_ok(&auth, token, &ours)
 }
 
 /// One client, from its hello to its end.
 async fn serve_client(handle: AppHandle, reader: Reader, writer: Writer, token: Option<Arc<str>>) {
     let mut reader = BufReader::new(reader);
-    let mut proof = None;
+    let mut writer = writer;
     if let Some(token) = token {
-        let mut hello = Vec::new();
-        let read = tokio::time::timeout(
-            HELLO_WAIT,
-            (&mut reader).take(HELLO_MAX).read_until(b'\n', &mut hello),
-        )
-        .await;
-        let complete = matches!(read, Ok(Ok(n)) if n > 0) && hello.last() == Some(&b'\n');
-        if !complete {
-            return;
-        }
-        proof = hello_proof(&hello, &token);
-        if proof.is_none() {
+        if !handshake(&mut reader, &mut writer, &token).await {
             return;
         }
     }
@@ -493,10 +540,7 @@ async fn serve_client(handle: AppHandle, reader: Reader, writer: Writer, token: 
             kill: kill.clone(),
         };
         // `ready` is the first thing it gets, before any event.
-        let mut payload = json!({"version": anysola_core::version::VERSION, "protocol": 1});
-        if let Some(proof) = &proof {
-            payload["proof"] = json!(proof);
-        }
+        let payload = json!({"version": anysola_core::version::VERSION, "protocol": PROTOCOL});
         client.push(json!({"event": "ready", "payload": payload}).to_string());
         registry.clients.insert(id, client);
         registry.empty_since = None;
@@ -506,7 +550,6 @@ async fn serve_client(handle: AppHandle, reader: Reader, writer: Writer, token: 
 
     let writing = kill.clone();
     let write_task = async_runtime::runtime().spawn(async move {
-        let mut writer = writer;
         loop {
             let line = tokio::select! {
                 () = writing.cancelled() => break,
@@ -680,7 +723,7 @@ impl App {
                 }
             };
             let info = json!({
-                "protocol": 1,
+                "protocol": PROTOCOL,
                 "version": anysola_core::version::VERSION,
                 "pid": std::process::id(),
                 "endpoint": listener.address(),

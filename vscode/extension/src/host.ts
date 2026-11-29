@@ -8,6 +8,14 @@ import { readFileSync } from "node:fs"
 import * as net from "node:net"
 import * as path from "node:path"
 
+/** The host protocol this extension speaks (vscode/PROTOCOL.md). */
+export const PROTOCOL = 2
+
+/** HMAC-SHA256 keyed with the token over `who:nonce`: how each side proves it knows the token. */
+export function proofOf(token: string, who: "host" | "client", nonce: string): Buffer {
+  return createHmac("sha256", token).update(`${who}:${nonce}`).digest()
+}
+
 /** A line longer than this is dropped (and logged) instead of buffered without end. */
 export const MAX_LINE_BYTES = 64 * 1024 * 1024
 
@@ -163,7 +171,10 @@ export class Host {
   #closedOk!: () => void
   #onReady: ((ok: boolean) => void) | null = null
   /** The handshake in flight: `ready` must carry HMAC-SHA256(token, nonce). */
-  #hello: { token: string; nonce: string } | null = null
+  /** The handshake in flight: the token, our nonce, and whether the host has proved itself. */
+  #hello: { token: string; nonce: string; proved: boolean } | null = null
+  /** The stderr pipes of the agents this window started, let go once one is ready. */
+  #stderrs: (NodeJS.ReadableStream & { destroy?: () => void } | null)[] = []
   version: string | null = null
 
   constructor(opts: HostOptions) {
@@ -225,7 +236,8 @@ export class Host {
     let spawned = false
     let deadline = 0
     let warned = false
-    let child: { code: number | null } | null = null
+    let child: { code: number | null; stderr: string } | null = null
+    let spawnedAt = 0
     for (;;) {
       if (this.#over()) return
       const found = readInfo(o.home)
@@ -247,33 +259,54 @@ export class Host {
       if (!spawned) {
         o.onLog("No agent is running; starting one.\n")
         child = this.#spawn()
+        spawnedAt = Date.now()
         spawned = true
         deadline = Date.now() + (o.spawnWaitMs ?? 20_000)
       } else if (Date.now() > deadline) {
         throw new Error("The agent did not start in time.")
       } else if (child && child.code !== null && child.code !== 3 && child.code !== 0) {
-        throw new Error(`The agent exited with code ${child.code} while starting.`)
+        const said = child.stderr.trim().split("\n")[0]
+        throw new Error(`The agent exited with code ${child.code} while starting.${said ? ` ${said}` : ""}`)
+      } else if (child && child.code === 3 && !found && Date.now() - spawnedAt >= 1000) {
+        // Another host held the lock (one still running its exit path, as after an update, or
+        // one starting for another window) and no host.json is up: try again until the deadline.
+        o.onLog("Another agent still holds the lock; trying again.\n")
+        child = this.#spawn()
+        spawnedAt = Date.now()
       }
       await sleep(poll)
     }
   }
 
   /** The detached host. Exit code 3 means another window got the lock first: keep looking. */
-  #spawn(): { code: number | null } {
+  #spawn(): { code: number | null; stderr: string } {
     const o = this.#opts
-    const state: { code: number | null } = { code: null }
+    const state: { code: number | null; stderr: string } = { code: null, stderr: "" }
+    // stderr is read until the agent is up: a loader error (a missing library, a too-old glibc)
+    // or a refusal at start (exit 4, 5) is only ever written there. The agent moves its own
+    // stderr to its log file before it serves, so the pipe is let go once it is ready.
     const child = spawn(o.binary, o.args ?? [], {
       cwd: o.home,
       env: o.env ?? process.env,
       detached: true,
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", "pipe"],
       windowsHide: true,
     })
+    child.stderr?.on("data", (d: Buffer) => {
+      if (state.stderr.length < 8192) state.stderr += d.toString("utf8").slice(0, 8192 - state.stderr.length)
+    })
+    child.stderr?.on("error", () => {})
+    this.#stderrs.push(child.stderr)
     child.on("error", (e) => this.#finish(`The agent could not start: ${e.message}`))
-    child.on("exit", (code, signal) => (state.code = code ?? (signal ? 1 : 0)))
+    child.on("exit", (code, signal) => {
+      state.code = code ?? (signal ? 1 : 0)
+      if (state.code !== 0 && state.code !== 3 && state.stderr.trim()) o.onLog(`The agent said: ${state.stderr.trim()}\n`)
+    })
     child.unref()
+    ;(child.stderr as unknown as { unref?: () => void } | null)?.unref?.()
     return state
   }
+
 
   async #waitForChange(raw: string): Promise<void> {
     const every = this.#opts.mismatchPollMs ?? 10_000
@@ -329,9 +362,11 @@ export class Host {
       socket.once("close", () => ok(false))
       setTimeout(() => ok(false), this.#opts.readyTimeoutMs ?? 5000).unref()
     })
+    // The token never goes over the connection: each side proves it knows it over the other's
+    // nonce (vscode/PROTOCOL.md "Handshake").
     const nonce = randomBytes(32).toString("hex")
-    this.#hello = { token: info.token, nonce }
-    socket.write(JSON.stringify({ hello: { token: info.token, protocol: 1, nonce } }) + "\n")
+    this.#hello = { token: info.token, nonce, proved: false }
+    socket.write(JSON.stringify({ hello: { protocol: PROTOCOL, nonce } }) + "\n")
     const got = await ready
     this.#onReady = null
     this.#hello = null
@@ -371,7 +406,8 @@ export class Host {
     }
     // Nothing is taken from whoever answers until it has proved it knows the token.
     if (this.#state !== "ready") {
-      if (m.event === "ready") this.#ready_(m.payload)
+      if (m.event === "challenge") this.#challenge(m.payload)
+      else if (m.event === "ready") this.#ready_(m.payload)
       return
     }
     if (typeof m.event === "string") {
@@ -399,27 +435,48 @@ export class Host {
     }
   }
 
-  #ready_(payload: unknown): void {
-    if (this.#state !== "starting") return
-    const p = (payload ?? {}) as { version?: unknown; protocol?: unknown; proof?: unknown }
-    // Whoever answers must know the token (a host of ours, not another user's process on the path).
+  /** Drops a host that did not prove itself: nothing it sends after this is read. */
+  #refuse(why: string): void {
+    this.#opts.onLog(why)
+    this.#socket?.destroy()
+    this.#onReady?.(false)
+  }
+
+  #challenge(payload: unknown): void {
     const h = this.#hello
-    const want = h ? createHmac("sha256", h.token).update(h.nonce).digest() : null
-    const got = typeof p.proof === "string" && /^[0-9a-f]{64}$/i.test(p.proof) ? Buffer.from(p.proof, "hex") : null
-    if (!want || !got || got.length !== want.length || !timingSafeEqual(got, want)) {
-      this.#opts.onLog("The agent did not prove it is ours; not using it.\n")
-      // Closed at once: nothing it sends after this is read.
+    if (this.#state !== "starting" || !h || h.proved) return
+    const p = (payload ?? {}) as { protocol?: unknown; proof?: unknown; nonce?: unknown }
+    if (p.protocol !== PROTOCOL) {
+      this.#opts.onLog(`The agent speaks protocol ${String(p.protocol)}, this extension speaks ${PROTOCOL}.\n`)
       this.#socket?.destroy()
-      this.#onReady?.(false)
+      this.#finish("The agent does not match this version of the extension.")
       return
     }
-    if (p.protocol !== 1) {
-      this.#opts.onLog(`The agent speaks protocol ${String(p.protocol)}, this extension speaks 1.\n`)
+    // Whoever answers must know the token (a host of ours, not another user's process on the path).
+    const want = proofOf(h.token, "host", h.nonce)
+    const got = typeof p.proof === "string" && /^[0-9a-f]{64}$/i.test(p.proof) ? Buffer.from(p.proof, "hex") : null
+    if (!got || got.length !== want.length || !timingSafeEqual(got, want)) {
+      return this.#refuse("The agent did not prove it is ours; not using it.\n")
+    }
+    if (typeof p.nonce !== "string" || !/^[0-9a-f]{64}$/i.test(p.nonce)) {
+      return this.#refuse("The agent's challenge was malformed; not using it.\n")
+    }
+    h.proved = true
+    this.#send({ auth: { proof: proofOf(h.token, "client", p.nonce).toString("hex") } })
+  }
+
+  #ready_(payload: unknown): void {
+    if (this.#state !== "starting") return
+    if (!this.#hello?.proved) return this.#refuse("The agent said ready before proving it is ours; not using it.\n")
+    const p = (payload ?? {}) as { version?: unknown; protocol?: unknown }
+    if (p.protocol !== PROTOCOL) {
+      this.#opts.onLog(`The agent speaks protocol ${String(p.protocol)}, this extension speaks ${PROTOCOL}.\n`)
       this.#socket?.destroy()
       this.#finish("The agent does not match this version of the extension.")
       return
     }
     this.version = typeof p.version === "string" ? p.version : null
+    for (const e of this.#stderrs.splice(0)) e?.destroy?.()
     this.#state = "ready"
     this.#onReady?.(true)
     this.#readyOk()

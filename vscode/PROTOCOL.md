@@ -1,4 +1,4 @@
-# Anysola Code for VS Code — host <-> extension protocol (frozen for v1)
+# Anysola Code for VS Code — host <-> extension protocol (2; 1.8.0 spoke 1)
 
 ## Shape
 - ONE shared host per user (all VS Code windows), detached, with its own data folder `~/.anysola-vscode`
@@ -15,7 +15,7 @@
   `IMPORTED_FROM_DESKTOP` marker file. It also writes `desktop.json` = `{"appearance":{"theme":"system"}}` (0600, atomic) when
   none exists, so the panel follows VS Code's theme by default. `~/.anysola` is only read.
 - Endpoint: once ready it writes `~/.anysola-vscode/host.json` atomically (Unix 0600):
-  `{"protocol":1,"version":"…","pid":123,"endpoint":"…","token":"<64 hex>"}` and removes it (and the socket) when it
+  `{"protocol":2,"version":"…","pid":123,"endpoint":"…","token":"<64 hex>"}` and removes it (and the socket) when it
   exits. `endpoint` is a Unix socket path (`~/.anysola-vscode/host.sock`, or under a private 0700 temp dir when that
   path is longer than 100 bytes) or, on Windows, a named pipe `\\.\pipe\anysola-code-<32 hex>` (current user only,
   no remote clients). A client reads `host.json`, checks the pid is alive/connects; if it cannot connect it starts a host
@@ -34,15 +34,18 @@
 - Framing: newline-delimited JSON (UTF-8), one message per line, both directions. stderr is free-form, never parsed.
 
 ## Connecting (serve mode)
-- First line from a client, within 5 s:
-  `{"hello":{"token":"<host.json token>","protocol":1,"nonce":"<64 hex, fresh random>"}}` (a line of at most 4 KiB).
-  A wrong token, a missing/short/non-hex nonce, or a late, malformed or oversized hello closes the connection.
-  Then the host sends that client `{"event":"ready","payload":{"version":"<ANYSOLA version>","protocol":1,"proof":"<hex>"}}`
-  as its first line, where `proof = hex(HMAC-SHA256(key = the token's bytes as written in host.json (the 64-character
-  string), message = the nonce string's bytes))`. The CLIENT MUST verify the proof (constant time) and drop the
-  connection if it is wrong: it shows the endpoint's owner knows the token (a stale Windows pipe name re-created by
-  another user cannot). The client sends no invoke before a valid `ready`. (`--stdio`: no hello, no proof; `ready` is
-  the first line.)
+- Handshake. The token NEVER goes over the connection: each side proves it knows it over the other's fresh nonce, so an
+  endpoint that is not ours (a stale Windows pipe name or temp socket re-created by another user) learns nothing it
+  could prove with. `proof(who, nonce) = hex(HMAC-SHA256(key = the token's bytes as written in host.json (the
+  64-character string), message = who + ":" + nonce))`. Each line at most 4 KiB, each within 5 s.
+  1. client: `{"hello":{"protocol":2,"nonce":"<64 hex, fresh random>"}}`. A wrong protocol (the 1.8.0 hello, which
+     carried the token, included), a missing/short/non-hex nonce, or a late, malformed or oversized line closes it.
+  2. host: `{"event":"challenge","payload":{"protocol":2,"proof":proof("host", client nonce),"nonce":"<64 hex>"}}`.
+     The CLIENT MUST verify the proof (constant time) and drop the connection if it is wrong or missing.
+  3. client: `{"auth":{"proof":proof("client", host nonce)}}`. A wrong proof closes the connection.
+  4. host: `{"event":"ready","payload":{"version":"<ANYSOLA version>","protocol":2}}`, then events. The client reads
+     nothing else before `ready` (a `ready` before a valid challenge is dropped) and sends no invoke before it.
+  (`--stdio`: no handshake; `ready` is the first line.) Tests: `vscode/host/tests/handshake.mjs` (both OS, CI), drive.py.
 - Results go only to the client that invoked (ids are per client). Events go to every connected client, in production
   order. Host requests go to the client whose invoke is running (also from the tasks and blocking calls it started);
   if that is not known, to the client that sent the latest message; with no client the request fails at once.

@@ -191,6 +191,8 @@ jobs:
           cargo fmt --manifest-path vscode/host/Cargo.toml --all --check
           cargo clippy --locked --manifest-path vscode/host/Cargo.toml --workspace --all-targets -- -D warnings
           cargo build --locked --manifest-path vscode/host/Cargo.toml
+      - name: Host (handshake over the real socket or named pipe)
+        run: node vscode/host/tests/handshake.mjs vscode/host/target/debug/anysola-code-host${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Host (protocol drive)
         if: runner.os == 'Linux'
         env:

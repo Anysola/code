@@ -187,10 +187,9 @@ fn before_main() {
     if let Some(why) = unsafe_data_dir(&data, &desktop) {
         fatal(4, &format!("refusing to run: {why}"));
     }
-    let created = match ensure_dir(&data) {
-        Ok(created) => created,
-        Err(e) => fatal(1, &format!("can't create {}: {e}", data.display())),
-    };
+    if let Err(e) = ensure_dir(&data) {
+        fatal(1, &format!("can't create {}: {e}", data.display()));
+    }
     match sys::lock(&data.join("host.lock")) {
         Ok(true) => {}
         Ok(false) => fatal(3, "another Anysola Code host already runs for this user"),
@@ -205,7 +204,11 @@ fn before_main() {
             eprintln!("anysola-code-host: no stderr log: {e}");
         }
     }
-    if created {
+    // Decided under the lock: a first start lost to another window's (which created the folder
+    // and then lost the lock), or one killed half-way, is finished by the next host. Nothing is
+    // imported once the marker (written last) is there or the agent has made its database.
+    let first_start = !data.join("IMPORTED_FROM_DESKTOP").exists() && !paths.database().exists();
+    if first_start {
         if let Err(e) = import_from_desktop(&desktop, &data) {
             eprintln!("anysola-code-host: importing the desktop config failed: {e}");
         }

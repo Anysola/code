@@ -137,15 +137,31 @@ def connect(info, token=None, hello=True, nonce="auto"):
     client.nonce = os.urandom(32).hex() if nonce == "auto" else nonce
     client.token = info["token"]
     client.data = os.path.dirname(os.path.join(info["endpoint"]))
+    client.challenge = None
     if hello:
-        body = {"token": token or info["token"], "protocol": 1}
+        # The token never goes over the connection: the host proves it over our nonce, we prove
+        # it over the host's (PROTOCOL.md "Handshake"). `token` is what we prove with.
+        body = {"protocol": 2}
         if client.nonce is not None:
             body["nonce"] = client.nonce
         client.send({"hello": body})
+        try:
+            m = client.get(10)
+        except RuntimeError:
+            m = None
+            client.closed_early = True
+        if m and m.get("event") == "challenge":
+            client.challenge = m["payload"]
+            theirs = str(m["payload"].get("nonce"))
+            proof = hmac.new((token or info["token"]).encode(), ("client:" + theirs).encode(), "sha256").hexdigest()
+            client.send({"auth": {"proof": proof}})
     return client
 
 
 def closed_without_ready(client, wait=10):
+    # A close seen while `connect` waited for the challenge was taken there already.
+    if client.challenge is None and getattr(client, "closed_early", False):
+        return None
     try:
         m = client.get(wait)
     except RuntimeError:
@@ -188,14 +204,15 @@ def tree_state(root):
 
 def run_checks(client, work, version):
     """The command-level checks, the same over either transport."""
-    ready = client.get(30)
-    check("first line is the ready event",
-          ready.get("event") == "ready" and ready.get("payload", {}).get("protocol") == 1
-          and ready["payload"].get("version") == version, ready)
     if getattr(client, "nonce", None):
-        want = hmac.new(client.token.encode(), client.nonce.encode(), "sha256").hexdigest()
-        check("ready carries the proof HMAC-SHA256(token, nonce)", ready["payload"].get("proof") == want,
-              ready["payload"])
+        ch = client.challenge or {}
+        want = hmac.new(client.token.encode(), ("host:" + client.nonce).encode(), "sha256").hexdigest()
+        check("the challenge proves the host knows the token: HMAC-SHA256(token, 'host:' + our nonce)",
+              ch.get("proof") == want and ch.get("protocol") == 2 and len(str(ch.get("nonce"))) == 64, ch)
+    ready = client.get(30)
+    check("then the ready event",
+          ready.get("event") == "ready" and ready.get("payload", {}).get("protocol") == 2
+          and ready["payload"].get("version") == version and "proof" not in ready["payload"], ready)
 
     reply, _, _ = client.invoke("about")
     check("about", reply.get("ok", {}).get("version") == version
@@ -314,7 +331,7 @@ def serve_part(binary, require_selftest):
         check("host.json appears", wait_for(info_path, 30))
         info = json.load(open(info_path))
         check("host.json has protocol, version, pid, endpoint, 64-hex token",
-              info.get("protocol") == 1 and info.get("version") == version and info.get("pid") == host.pid
+              info.get("protocol") == 2 and info.get("version") == version and info.get("pid") == host.pid
               and os.path.exists(info.get("endpoint", "")) and len(info.get("token", "")) == 64
               and set(info["token"]) <= set("0123456789abcdef"), info)
         check("host.json is 0600, data folder 0700",
@@ -357,7 +374,11 @@ def serve_part(binary, require_selftest):
             m = bad.get(10)
         except RuntimeError:
             m = None
-        check("a wrong token is closed without a ready", m is None, m)
+        check("a wrong client proof is closed without a ready", m is None and bad.challenge is not None, m)
+        token_hello = connect(info, hello=False)
+        token_hello.send({"hello": {"protocol": 1, "token": info["token"], "nonce": os.urandom(32).hex()}})
+        m = closed_without_ready(token_hello)
+        check("the old hello (protocol 1, token sent) is closed without a challenge", m is None, m)
         silent = connect(info, hello=False)
         t0 = time.time()
         try:
@@ -572,6 +593,36 @@ def caps_part(binary):
             shutil.rmtree(home, ignore_errors=True)
 
 
+def resume_import_part(binary):
+    """A first start lost to another window's host (it made the folder, then lost the lock) or
+    killed half-way is finished by the next host; a folder in use is never imported into again."""
+    import signal
+    print("\n== first-start import after a lost race ==")
+    home = tempfile.mkdtemp(prefix="anysola-host-home-")
+    host = None
+    try:
+        plant_desktop(home)
+        data = os.path.join(home, ".anysola-vscode")
+        os.makedirs(data, mode=0o700)  # what the losing host left: the folder, nothing in it
+        host, info_path, info = start_host(binary, home)
+        check("the next host imports the desktop config into the empty folder",
+              os.path.isfile(data + "/config.json") and os.path.isfile(data + "/IMPORTED_FROM_DESKTOP")
+              and os.path.isfile(data + "/desktop.json"), os.listdir(data))
+        host.send_signal(signal.SIGTERM)
+        host.wait(timeout=15)
+        os.remove(data + "/IMPORTED_FROM_DESKTOP")
+        os.remove(data + "/AGENTS.md")
+        open(data + "/anysola.db", "a").close()
+        host, info_path, info = start_host(binary, home)
+        check("... but not once the agent has its database", not os.path.exists(data + "/AGENTS.md"))
+        host.send_signal(signal.SIGTERM)
+        host.wait(timeout=15)
+    finally:
+        if host and host.poll() is None:
+            host.kill()
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def refuse_part(binary):
     print("\n== refuses an unsafe data folder (exit 4) ==")
     cases = {}
@@ -688,6 +739,7 @@ def main():
     serve_part(binary, "--require-selftest" in args)
     stdio_part(binary)
     caps_part(binary)
+    resume_import_part(binary)
     alias_part(binary)
     refuse_part(binary)
     signal_part(binary, signal.SIGTERM, "SIGTERM", True)

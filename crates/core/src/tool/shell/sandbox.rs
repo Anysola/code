@@ -297,14 +297,29 @@ fn build_bwrap_args(
         let cache = cache.to_string_lossy().into_owned();
         out.extend(["--bind".into(), cache.clone(), cache]);
     }
-    // The VS Code host's key, hidden last so no writable bind above shows it again: with it a
-    // sandboxed command could connect to the host's socket and drive it (open an unsandboxed
-    // terminal, change settings). The socket alone is useless.
+    // The VS Code host's key and socket, hidden last so no writable bind above shows them again:
+    // with both a sandboxed command could connect to the host and drive it (open an unsandboxed
+    // terminal, change settings). Either one alone is useless; both are hidden all the same, the
+    // socket also where `host.json` says it is (a temp folder when the home path is too long).
     for name in crate::paths::APP_DATA_DIRS {
-        let key = crate::paths::home_dir().join(name).join("host.json");
-        if std::fs::symlink_metadata(&key).is_ok_and(|m| m.is_file()) {
-            let key = key.to_string_lossy().into_owned();
-            out.extend(["--ro-bind".into(), "/dev/null".into(), key]);
+        let dir = crate::paths::home_dir().join(name);
+        let key = dir.join("host.json");
+        let mut hide = vec![key.clone(), dir.join("host.sock")];
+        if let Some(endpoint) = std::fs::read(&key)
+            .ok()
+            .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+            .and_then(|info| info["endpoint"].as_str().map(PathBuf::from))
+            .filter(|endpoint| endpoint.is_absolute())
+        {
+            hide.push(endpoint);
+        }
+        for path in hide {
+            let present = std::fs::symlink_metadata(&path)
+                .is_ok_and(|m| !m.is_dir() && !m.file_type().is_symlink());
+            if present {
+                let path = path.to_string_lossy().into_owned();
+                out.extend(["--ro-bind".into(), "/dev/null".into(), path]);
+            }
         }
     }
     out.extend([

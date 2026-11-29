@@ -4,6 +4,24 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.8.1 (2026-11-29)
+
+- **VS Code: the agent's key stays out of the agent's reach:** the read, search and file-list tools never return
+  the VS Code extension's connection key (`~/.anysola-vscode/host.json`), also through a link to it, whatever the
+  permission rules say; with the shell sandbox on, commands see neither the key nor the agent's socket. Before, a
+  sandboxed command could read the key with the agent's own tools and drive the agent outside the sandbox.
+- **VS Code: the connection key never goes over the connection:** the extension and its agent now each prove they
+  know the key without sending it, so a stale connection name re-created by another user of the computer learns
+  nothing. The 1.8.0 agent and the 1.8.1 extension do not talk to each other: after the update, a window waits
+  until the old agent stops (about 30 seconds after its last window closes or reloads) and says so in the chat.
+- **VS Code: starts after an update:** a window that found the old agent still shutting down gave up after 20
+  seconds ("Anysola Code stopped"); it now tries again until the old one is gone. An agent that can't start
+  says why in the extension's log.
+- **VS Code on older Linux:** the extension's agent now runs on glibc 2.28 and later (RHEL 8 and 9, Debian 11,
+  Ubuntu 20.04, Amazon Linux 2023), where the extension runs on a Remote-SSH server too; 1.8.0's needed 2.35.
+- **VS Code: the desktop config is imported on the first start even when two windows start together:** one of
+  them could skip the import for good.
+
 ## 1.8.0 (2026-11-29)
 
 - **Anysola Code for VS Code:** an extension that runs the agent inside VS Code. The Anysola icon in the activity
