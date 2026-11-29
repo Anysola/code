@@ -4,6 +4,23 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.8.0 (2026-11-29)
+
+- **Anysola Code for VS Code:** the same app in a VS Code panel. `Ctrl+Esc` (or "Anysola Code: Open", the status
+  bar item, the editor's title button) opens it on the window's folder; new sessions work in that folder, so the
+  editors and the Explorer show the agent's edits as they land (a worktree is still one click away in the message
+  box). Links in replies open the file at the line in VS Code, the panel follows VS Code's light or dark theme,
+  and several VS Code windows share one helper process. The extension keeps its own data in `~/.anysola-vscode`:
+  sign in once; your personal config, instructions, agents, commands and skills are copied from the desktop app on
+  the first start. It does not run in Restricted Mode. Install it from the VS Code Marketplace or Open VSX
+  ("Anysola Code"), or from this release's `.vsix` (Windows x64, Linux x64 and arm64).
+- **Neither app's agent rewrites the other's files without asking:** the desktop app and the extension each ask
+  before an edit to the other's config, instructions, preferences, database or definitions, as they do for their
+  own; with the shell sandbox on, both data folders stay read-only to commands even when the writable folder holds
+  them.
+- **Review keeps every file a step changed:** a capture that lost git's index lock to another one (Review
+  refreshing while the agent worked) dropped that step's files from Review and from "put back"; captures now take
+  turns.
 ## 1.7.1 (2026-11-29)
 
 - **Free accounts see Code packs only:** Anysola Code no longer has a free tier. An account on the free plan
