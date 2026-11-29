@@ -4,7 +4,7 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
-## 1.8.2 (unreleased)
+## 1.8.2 (2026-11-30)
 
 - **VS Code: what you type stays:** `Alt+K` adds the selection where the cursor is instead of replacing the
   message being written; a message that could not be sent comes back only into an empty box (otherwise a note
@@ -34,7 +34,7 @@ branch.
   (`.envrc`, `.git-credentials`, kubeconfig, keystores, Terraform state and variables, ...) are never attached
   on their own.
 
-## 1.8.1 (2026-11-29)
+## 1.8.1 (2026-11-30)
 
 - **VS Code: a sandboxed command can't connect to the agent:** with the shell sandbox on (Linux), the VS Code
   extension's agent serves no connection from a sandboxed command, whatever it knows; before, one that got hold of
