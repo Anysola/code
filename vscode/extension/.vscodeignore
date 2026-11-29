@@ -6,3 +6,5 @@
 !dist/extension.js
 !webview/**
 !bin/**
+!panel/**
+!media/**

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: scripts/package.sh <vsce-target> <host-binary-path>
 #   target: linux-x64 | linux-arm64 | win32-x64
-# Builds the webview and the extension, puts the host binary in bin/, optionally stamps the
+# Builds the full view, the chat panel and the extension, puts the host binary in bin/, optionally stamps the
 # version (ANYSOLA_VERSION, e.g. 1.7.0 from the tag), and writes anysola-code-<target>-<version>.vsix.
 set -euo pipefail
 
@@ -15,8 +15,9 @@ cd "$(dirname "$0")/.."
 name=anysola-code-host
 case "$target" in win32-*) name="$name.exe" ;; esac
 
-# The desktop's npm dependencies build the webview.
+# The desktop's npm dependencies build the full view; the panel has its own.
 [ -d ../../desktop/node_modules ] || (cd ../../desktop && npm ci)
+[ -d ../panel/node_modules ] || (cd ../panel && npm ci)
 [ -d node_modules ] || npm ci
 npm run build
 

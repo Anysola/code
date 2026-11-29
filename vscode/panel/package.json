@@ -1,0 +1,25 @@
+{
+  "name": "anysola-code-panel",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "The chat panel of the VS Code extension: a small webview app on VS Code's own theme. Built into ../extension/panel.",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@vscode/codicons": "0.0.45",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.6"
+  }
+}

@@ -202,6 +202,7 @@ jobs:
       - name: Extension (types, tests, build)
         run: |
           (cd desktop && npm ci)
+          (cd vscode/panel && npm ci)
           cd vscode/extension
           npm ci
           npm run typecheck

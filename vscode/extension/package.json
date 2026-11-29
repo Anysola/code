@@ -16,7 +16,7 @@
     "Chat"
   ],
   "engines": {
-    "vscode": "^1.110.0"
+    "vscode": "^1.106.0"
   },
   "main": "./dist/extension.js",
   "extensionKind": [
@@ -31,7 +31,8 @@
   },
   "activationEvents": [
     "onStartupFinished",
-    "onWebviewPanel:anysola.chat"
+    "onWebviewPanel:anysola.tab",
+    "onWebviewPanel:anysola.full"
   ],
   "contributes": {
     "commands": [
@@ -42,9 +43,42 @@
         "icon": "$(comment-discussion)"
       },
       {
+        "command": "anysola.newSession",
+        "title": "New Session",
+        "category": "Anysola Code",
+        "icon": "$(add)"
+      },
+      {
+        "command": "anysola.openSession",
+        "title": "Open Session",
+        "category": "Anysola Code"
+      },
+      {
         "command": "anysola.openNewWindow",
         "title": "Open in New Tab",
         "category": "Anysola Code"
+      },
+      {
+        "command": "anysola.openFull",
+        "title": "Open Full View",
+        "category": "Anysola Code"
+      },
+      {
+        "command": "anysola.addSelection",
+        "title": "Add Selection to Chat",
+        "category": "Anysola Code"
+      },
+      {
+        "command": "anysola.diffAccept",
+        "title": "Accept Change",
+        "category": "Anysola Code",
+        "icon": "$(check)"
+      },
+      {
+        "command": "anysola.diffReject",
+        "title": "Reject Change",
+        "category": "Anysola Code",
+        "icon": "$(close)"
       },
       {
         "command": "anysola.restartHost",
@@ -70,10 +104,16 @@
         "when": "!terminalFocus"
       },
       {
+        "command": "anysola.addSelection",
+        "key": "alt+k",
+        "mac": "alt+k",
+        "when": "editorTextFocus && editorHasSelection"
+      },
+      {
         "command": "anysola.swallowKey",
         "key": "ctrl+k",
         "mac": "cmd+k",
-        "when": "activeWebviewPanelId == 'anysola.chat'"
+        "when": "activeWebviewPanelId == 'anysola.full'"
       }
     ],
     "menus": {
@@ -82,27 +122,105 @@
           "command": "anysola.open",
           "when": "activeEditor == workbench.editors.files.textFileEditor",
           "group": "navigation@0"
+        },
+        {
+          "command": "anysola.diffAccept",
+          "when": "anysola.diffActive",
+          "group": "navigation@0"
+        },
+        {
+          "command": "anysola.diffReject",
+          "when": "anysola.diffActive",
+          "group": "navigation@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "anysola.addSelection",
+          "when": "editorHasSelection",
+          "group": "9_anysola@1"
         }
       ],
       "commandPalette": [
         {
           "command": "anysola.swallowKey",
           "when": "false"
+        },
+        {
+          "command": "anysola.diffAccept",
+          "when": "anysola.diffActive"
+        },
+        {
+          "command": "anysola.diffReject",
+          "when": "anysola.diffActive"
+        },
+        {
+          "command": "anysola.addSelection",
+          "when": "editorHasSelection"
+        },
+        {
+          "command": "anysola.openSession",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "anysola.newSession",
+          "when": "view == anysola.sessions",
+          "group": "navigation"
         }
       ]
-    }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "anysola",
+          "title": "Anysola Code",
+          "icon": "media/anysola.svg"
+        }
+      ],
+      "secondarySidebar": [
+        {
+          "id": "anysolaChat",
+          "title": "Anysola Code",
+          "icon": "media/anysola.svg"
+        }
+      ]
+    },
+    "views": {
+      "anysola": [
+        {
+          "id": "anysola.sessions",
+          "name": "Sessions"
+        }
+      ],
+      "anysolaChat": [
+        {
+          "type": "webview",
+          "id": "anysola.chat",
+          "name": "Anysola Code"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "anysola.sessions",
+        "contents": "No sessions in this folder yet.\n[New session](command:anysola.newSession)"
+      }
+    ]
   },
   "scripts": {
     "build:webview": "cd ../../desktop && npx vite build --config vite.vscode.config.ts",
     "build:extension": "node esbuild.mjs",
-    "build": "npm run build:webview && npm run build:extension",
-    "typecheck": "tsc -p . && tsc -p ../webview",
+    "build": "npm run build:webview && npm run build:panel && npm run build:extension",
+    "typecheck": "tsc -p . && tsc -p ../webview && tsc -p ../panel",
     "test": "node --test test/*.test.ts",
-    "package": "bash scripts/package.sh"
+    "package": "bash scripts/package.sh",
+    "build:panel": "cd ../panel && npx vite build"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
-    "@types/vscode": "1.110.0",
+    "@types/vscode": "1.106.0",
     "@vscode/vsce": "4.1.1",
     "esbuild": "0.28.2",
     "typescript": "7.0.2"

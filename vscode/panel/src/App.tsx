@@ -1,0 +1,177 @@
+import { command } from "./host"
+import { Icon, Mark, Menu, MenuItem, Sep } from "./Icon"
+import { Composer } from "./Composer"
+import { FormCard, PermissionCard, QuestionCard } from "./Cards"
+import { Messages, useStick } from "./Messages"
+import { cancelSignIn, dismissNotice, newSession, openSession, signIn, signOut, useStore } from "./store"
+import { ago } from "./util"
+
+const Dots = () => (
+  <div className="dots" role="status" aria-label="Loading">
+    <span />
+    <span />
+    <span />
+  </div>
+)
+
+export function App() {
+  const host = useStore((s) => s.host)
+  const auth = useStore((s) => s.auth)
+  const folder = useStore((s) => s.folder)
+  if (host === "crashed") return <HostDown />
+  if (host === "starting" || auth === "loading") return <Center><Dots /></Center>
+  if (auth === "out") return <SignIn />
+  if (auth === "fault") return <Fault />
+  if (!folder)
+    return (
+      <Center>
+        <div className="lead">Open a folder to use Anysola Code.</div>
+        <button className="primary" onClick={() => command("openFolder")}>Open Folder</button>
+      </Center>
+    )
+  return <Chat />
+}
+
+const Center = ({ children }: { children: React.ReactNode }) => <div className="center">{children}</div>
+
+function HostDown() {
+  const message = useStore((s) => s.hostMessage)
+  return (
+    <Center>
+      <div className="lead">Anysola Code stopped.</div>
+      {message && <div className="muted small selectable">{message}</div>}
+      <div className="buttons">
+        <button className="primary" onClick={() => command("restart")}>Restart</button>
+        <button className="secondary" onClick={() => command("showLog")}>Show Log</button>
+      </div>
+    </Center>
+  )
+}
+
+function Fault() {
+  const note = useStore((s) => s.authNote)
+  return (
+    <Center>
+      <div className="lead">Anysola Code can't open its data.</div>
+      {note && <div className="muted small selectable">{note}</div>}
+      <button className="secondary" onClick={() => command("showLog")}>Show Log</button>
+    </Center>
+  )
+}
+
+function SignIn() {
+  const login = useStore((s) => s.login)
+  const note = useStore((s) => s.authNote)
+  const code = login && "code" in login ? login : null
+  return (
+    <Center>
+      <div className="lead">Sign in to Anysola Code</div>
+      {code ? (
+        <>
+          <div className="muted small">Enter this code on the page that opened:</div>
+          <div className="devcode selectable" aria-label="Device code">{code.code}</div>
+          <div className="buttons">
+            <button className="primary" onClick={() => void import("./host").then((h) => h.openUrl(code.url))}>Open Page</button>
+            <button className="secondary" onClick={() => void cancelSignIn()}>Cancel</button>
+          </div>
+          <div className="muted small"><Icon name="loading" spin /> Waiting for you to finish</div>
+        </>
+      ) : (
+        <>
+          <button className="primary" disabled={!!login} onClick={() => void signIn()}>Sign in</button>
+          {note && <div className="muted small selectable">{note}</div>}
+        </>
+      )}
+    </Center>
+  )
+}
+
+function Chat() {
+  const chat = useStore((s) => s.chat)
+  const asks = useStore((s) => s.asks)
+  const notice = useStore((s) => s.notice)
+  const account = useStore((s) => s.account)
+  const stick = useStick([chat?.items, chat?.live, chat?.status, asks, chat?.queued])
+  if (!chat) return <Center><Dots /></Center>
+  const empty = chat.items.length === 0 && chat.live.length === 0 && chat.sessionId === null
+  const failed = chat.status.kind === "failed" ? chat.status.error : null
+  const last = chat.items[chat.items.length - 1]
+  const showFailed = failed && !(last?.kind === "error" && last.message === failed)
+  const working = chat.status.kind === "working" || chat.status.kind === "retrying"
+  return (
+    <div className="app">
+      <TopBar />
+      <div className="scroller" ref={stick.box} onScroll={stick.onScroll}>
+        {chat.loading ? (
+          <Dots />
+        ) : empty ? (
+          <div className="empty">
+            <Mark className="mark" />
+            <div className="empty-title">Anysola Code</div>
+            <div>What should we do first? Ask about this folder or give a task.</div>
+          </div>
+        ) : (
+          <div className="flow">
+            <Messages chat={chat} />
+            {asks.map((a) =>
+              a.type === "permission" ? <PermissionCard key={a.requestId} p={a} /> : a.type === "question" ? <QuestionCard key={a.requestId} q={a} /> : <FormCard key={a.formId} f={a} />
+            )}
+            {chat.status.kind === "retrying" && (
+              <div className="line muted"><Icon name="loading" spin /> Reconnecting, attempt {chat.status.attempt}</div>
+            )}
+            {working && chat.status.kind === "working" && chat.live.length === 0 && asks.length === 0 && (
+              <div className="line muted"><Icon name="loading" spin /> Working</div>
+            )}
+            {showFailed && (
+              <div className="line problem"><Icon name="warning" /><span className="selectable">{failed}</span></div>
+            )}
+          </div>
+        )}
+        {empty && asks.map((a) => (a.type === "form" ? <FormCard key={a.formId} f={a} /> : null))}
+      </div>
+      {account?.expired && (
+        <div className="line problem banner"><Icon name="warning" /> Your sign-in expired. <button className="link" onClick={() => void signOut()}>Sign in again</button></div>
+      )}
+      {notice && (
+        <div className="line muted banner"><Icon name="info" /><span className="selectable">{notice}</span><button className="icon-button" aria-label="Dismiss" onClick={dismissNotice}><Icon name="close" /></button></div>
+      )}
+      <Composer />
+    </div>
+  )
+}
+
+function TopBar() {
+  const chat = useStore((s) => s.chat)!
+  const sessions = useStore((s) => s.sessions)
+  return (
+    <div className="topbar">
+      <span className="trunc title" title={chat.title || "New session"}>{chat.title || "New session"}</span>
+      <Menu title="Past sessions" align="right" wide trigger={<Icon name="history" />}>
+        {(close) =>
+          sessions.length === 0 ? (
+            <div className="menu-empty">No sessions in this folder yet.</div>
+          ) : (
+            sessions.map((r) => (
+              <MenuItem key={r.id} check={r.id === chat.sessionId} right={<span className="muted small">{ago(r.updated)}</span>} onClick={() => (close(), r.id !== chat.sessionId && void openSession(r))}>
+                {r.title || "Untitled"}
+              </MenuItem>
+            ))
+          )
+        }
+      </Menu>
+      <button className="icon-button" title="New session" aria-label="New session" onClick={() => void newSession()}>
+        <Icon name="add" />
+      </button>
+      <Menu title="More" align="right" trigger={<Icon name="ellipsis" />}>
+        {(close) => (
+          <>
+            <MenuItem icon="settings-gear" hint="Settings, usage, MCP servers, hooks, trust and Review, in the full window" onClick={() => (close(), command("openFull"))}>Settings and full view</MenuItem>
+            <MenuItem icon="link-external" onClick={() => (close(), command("openTab"))}>Open in New Tab</MenuItem>
+            <Sep />
+            <MenuItem icon="sign-out" onClick={() => (close(), void signOut())}>Sign out</MenuItem>
+          </>
+        )}
+      </Menu>
+    </div>
+  )
+}

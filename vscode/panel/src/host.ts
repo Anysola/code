@@ -1,0 +1,96 @@
+// The page's one connection to the extension (vscode/PROTOCOL.md, "Webview <-> extension"). `acquireVsCodeApi()`
+// throws when called twice, so everything goes through this module.
+import type { CoreEvent } from "../../../desktop/src/bridge"
+
+interface VsCodeApi {
+  postMessage(message: unknown): void
+  getState(): unknown
+  setState(state: unknown): void
+}
+declare function acquireVsCodeApi(): VsCodeApi
+
+const api = acquireVsCodeApi()
+
+export type HostState = "starting" | "ready" | "crashed"
+export type EditorContext = { file: string | null; abs: string | null; selection: { start: number; end: number } | null }
+
+type Pending = { resolve: (value: unknown) => void; reject: (reason: unknown) => void }
+const pending = new Map<number, Pending>()
+let next = 1
+
+const listeners = {
+  core: new Set<(e: CoreEvent) => void>(),
+  host: new Set<(state: HostState, message?: string) => void>(),
+  context: new Set<(c: EditorContext) => void>(),
+  mention: new Set<(text: string) => void>(),
+  nav: new Set<(m: { t: "openSession"; sessionId: string } | { t: "newSession" }) => void>(),
+}
+
+window.addEventListener("message", (e: MessageEvent) => {
+  // Only the extension's own page speaks here (the same origin check as the full view's shim).
+  if (e.origin !== window.origin || e.source === null) return
+  const m = e.data as Record<string, unknown> | null
+  if (!m || typeof m !== "object") return
+  switch (m.t) {
+    case "result": {
+      const wait = pending.get(m.id as number)
+      if (!wait) return
+      pending.delete(m.id as number)
+      if ("err" in m) wait.reject(m.err)
+      else wait.resolve(m.ok)
+      return
+    }
+    case "event":
+      if (m.event === "core") for (const cb of [...listeners.core]) cb(m.payload as CoreEvent)
+      return
+    case "host":
+      for (const cb of [...listeners.host]) cb(m.state as HostState, m.message as string | undefined)
+      return
+    case "context":
+      for (const cb of [...listeners.context]) cb({ file: (m.file as string | null) ?? null, abs: (m.abs as string | null) ?? null, selection: (m.selection as EditorContext["selection"]) ?? null })
+      return
+    case "openSession":
+      if (typeof m.sessionId === "string") for (const cb of [...listeners.nav]) cb({ t: "openSession", sessionId: m.sessionId })
+      return
+    case "newSession":
+      for (const cb of [...listeners.nav]) cb({ t: "newSession" })
+      return
+    case "mention":
+      if (typeof m.text === "string") for (const cb of [...listeners.mention]) cb(m.text)
+      return
+  }
+})
+
+function request(t: string, body: Record<string, unknown>): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const id = next++
+    pending.set(id, { resolve, reject })
+    api.postMessage({ t, id, ...body })
+  })
+}
+
+/** A command of the shared host (the same `invoke` the desktop's window makes). */
+export function invoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  return request("invoke", { cmd, args: args ?? {} }) as Promise<T>
+}
+
+export const openUrl = (url: string) => request("opener.url", { url }) as Promise<null>
+export const openDiff = (ask: Record<string, unknown>) => request("openDiff", ask) as Promise<null>
+export const command = (name: "openFull" | "openTab" | "showLog" | "restart" | "openFolder") => api.postMessage({ t: "cmd", name })
+
+const subscribe = <T,>(set: Set<T>, cb: T) => {
+  set.add(cb)
+  return () => void set.delete(cb)
+}
+export const onCore = (cb: (e: CoreEvent) => void) => subscribe(listeners.core, cb)
+export const onHostState = (cb: (state: HostState, message?: string) => void) => subscribe(listeners.host, cb)
+export const onContext = (cb: (c: EditorContext) => void) => subscribe(listeners.context, cb)
+export const onNav = (cb: (m: { t: "openSession"; sessionId: string } | { t: "newSession" }) => void) => subscribe(listeners.nav, cb)
+export const onMention = (cb: (text: string) => void) => subscribe(listeners.mention, cb)
+
+/** What this page keeps across a reload of the window (the last session of its folder, the mode, the model). */
+export const savedState = <T,>(): Partial<T> => (api.getState() as Partial<T> | undefined) ?? {}
+export const saveState = (state: unknown) => api.setState(state)
+
+/** Tells the extension this page is listening: it answers with the host's state and the editor's. */
+export const hello = () => api.postMessage({ t: "hello" })

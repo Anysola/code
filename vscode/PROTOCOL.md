@@ -92,3 +92,19 @@
 - `editors` -> one entry meaning "VS Code" (same JSON shape the host returns); `open_in_editor {directory, path, line}`
   -> opens the file in VS Code at that line. `update_check` -> "no update" shape; `update_install` -> err.
   (Updates come from the Marketplace; the bundled host matches the extension version.)
+
+## The chat panel (`vscode/panel`) and the extension's own messages
+Two pages share this protocol: the desktop's window (`vscode/webview`, "Open Full View") and the chat panel (`vscode/panel`,
+a small React app on VS Code's theme variables: the `anysola.chat` view in the secondary side bar, and the same page in an
+editor tab). The panel speaks the same `invoke` / `result` / `event` / `host` messages and these on top (native page only,
+validated like the rest; anything else is dropped):
+- webview -> ext: `{t:"hello"}` (as above; the extension then sends `context` and anything queued for the chat),
+  `{t:"cmd", name}` with `name` one of `openFull | openTab | showLog | restart | openFolder` (a fixed list of our own commands),
+  `{t:"openDiff", id, requestId, sessionId, rootId?, directory, files:[{file, patch, status}]}` answered with
+  `{t:"result", id, ok:null}` or `{t:"result", id, err:"<why not>"}`: opens VS Code's native diff (file on disk against the
+  patch's hunks applied to it; `directory` must lie in this window's workspace) with Accept / Reject in the editor title; they
+  answer `reply_permission` (`once` / `reject`) for that request. The diff closes when the request is answered anywhere or its
+  turn ends.
+- ext -> webview: `{t:"context", file, abs, selection:{start,end}|null}` (active editor, debounced; `file` relative to the
+  folder; lines 1-based), `{t:"mention", text}` ("Add Selection to Chat", `Alt+K`), `{t:"openSession", sessionId}` and
+  `{t:"newSession"}` (the Sessions tree in the activity bar).
