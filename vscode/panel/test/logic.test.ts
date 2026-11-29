@@ -48,3 +48,9 @@ test("form values: numbers as numbers, empty as nothing", () => {
   assert.equal(formValue({ type: "string" }, ""), undefined)
   assert.equal(formValue({ type: "string" }, "x"), "x")
 })
+
+test("Restore on the unsent note puts the unsent message in front of what was typed since", () => {
+  const r = applyDraft("typed since", 11, "edit", "unsent one")
+  assert.equal(r.text, "unsent one\n\ntyped since")
+  assert.equal(r.caret, "unsent one".length)
+})

@@ -75,7 +75,13 @@ export function Composer() {
     setTextNow(t)
     rememberText(t)
   }
-  const [caret, setCaret] = useState(0)
+  const [caret, setCaretState] = useState(0)
+  // The caret is kept in a ref too, written synchronously: two ops queued together (a mention, then another) must not read a stale DOM selection.
+  const caretRef = useRef(0)
+  const setCaret = (at: number) => {
+    caretRef.current = at
+    setCaretState(at)
+  }
   const [paths, setPaths] = useState<string[]>([])
   const [active, setActive] = useState(0)
   const [closed, setClosed] = useState<number | null>(null)
@@ -85,13 +91,14 @@ export function Composer() {
   const touched = useRef(false)
 
   const putCaret = (at: number) => {
+    touched.current = true
     setCaret(at)
     requestAnimationFrame(() => box.current?.setSelectionRange(at, at))
   }
   /** What arrived for the box (a mention, a message that never went, a queued message taken back) joins what is typed; it never replaces it. */
   const apply = (op: DraftOp) => {
     const el = box.current
-    const r = applyDraft(textRef.current, touched.current && el ? el.selectionStart : null, op.kind, op.text)
+    const r = applyDraft(textRef.current, touched.current ? caretRef.current : null, op.kind, op.text)
     if (r.unsent !== undefined) return setUnsent(r.unsent)
     if (r.text !== textRef.current) {
       setText(r.text)
@@ -107,7 +114,8 @@ export function Composer() {
 
   // Focus: a fresh chat, a command that opens the chat, "New session".
   useEffect(() => {
-    if (takeFocus() || (chat.sessionId === null && chat.items.length === 0)) box.current?.focus()
+    // Only an explicit request: a restored side-bar view must not take the focus at start-up.
+    if (takeFocus()) box.current?.focus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus])
 
@@ -254,7 +262,10 @@ export function Composer() {
           <button
             className="link"
             onClick={() => {
-              setText(unsent)
+              // What was typed since stays: the unsent message goes in front of it.
+              const r = applyDraft(textRef.current, caretRef.current, "edit", unsent)
+              setText(r.text)
+              putCaret(r.caret)
               setUnsent(null)
               box.current?.focus()
             }}

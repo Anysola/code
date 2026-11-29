@@ -301,7 +301,14 @@ async function navigate(m: Nav): Promise<boolean> {
 async function authChanged() {
   let signedIn: boolean
   try {
-    signedIn = (await invoke<{ signedIn: boolean }>("auth_status")).signedIn
+    const status = await invoke<{ signedIn: boolean; fault?: { message: string } | null }>("auth_status")
+    // The account's data is unreadable: neither signed in nor signed out.
+    if (status.fault) {
+      if (state.auth === "in") clearSignedIn("fault", status.fault.message)
+      else set({ auth: "fault", authNote: status.fault.message })
+      return
+    }
+    signedIn = status.signedIn
   } catch {
     return
   }
@@ -317,10 +324,16 @@ async function authChanged() {
   if (state.auth === "in") clearSignedIn()
 }
 
-function clearSignedIn() {
+function clearSignedIn(auth: "out" | "fault" = "out", note: string | null = null) {
   navReady = false
   pendingNav = null
-  set({ auth: "out", authNote: null, chat: null, sessions: [], asks: [], account: null, trust: [], page: "chat", info: null, unsent: null })
+  // What belonged to the account that is gone: running turns, kept messages, a first message still being made.
+  busy.clear()
+  sent = {}
+  creating = false
+  stopAfterCreate = false
+  set({ auth, authNote: note, chat: null, sessions: [], asks: [], account: null, trust: [], page: "chat", info: null, unsent: null })
+  persist()
 }
 
 function boot(): Promise<void> {
@@ -437,6 +450,9 @@ export async function loadSessions(): Promise<SessionRow[]> {
     const all = await invoke<SessionRow[]>("sessions")
     const rows = all.filter((r) => sameFolder(r.directory, folder)).sort((a, b) => b.updated - a.updated)
     set({ sessions: rows })
+    // A subagent's turn (it has no row of its own) or a deleted session must not stay "running" for the sign-out warning.
+    const known = new Set(rows.map((r) => r.id))
+    for (const id of [...busy]) if (!known.has(id) && id !== state.chat?.sessionId) busy.delete(id)
     return rows
   } catch {
     return state.sessions
@@ -467,6 +483,8 @@ export async function loadAccount() {
 export async function retryConnection() {
   await loadAccount()
   const chat = state.chat
+  // The service answers again: the banner goes, whether or not there is a message to send again.
+  if (!state.offline && chat?.status.kind === "failed" && chat.status.errorKind === "offline") setChat({ status: { kind: "idle" } })
   if (state.offline || !chat?.sessionId || chat.status.kind !== "failed" || chat.status.errorKind !== "offline" || chat.status.unsent) return
   // A message that never started came back to the box (`unsent`); only one the turn failed on is sent again.
   const last = [...chat.items].reverse().find((i) => i.kind === "user")
@@ -729,6 +747,11 @@ export async function send(text: string, withEditor: boolean): Promise<boolean> 
     // The editor's file counts as sent only now that the message went.
     if (editorSent && state.chat && (state.chat.sessionId === sessionId || first)) set({ sentEditor: editorSent })
     if (first) adopt(sessionId)
+    if (first && stopAfterCreate) {
+      // Stop was pressed while the session was being made: the turn exists now, so it can be stopped.
+      stopAfterCreate = false
+      void stopNow(chat.directory, sessionId)
+    }
     void refresh(sessionId)
     void reconcile(sessionId)
     return true
@@ -756,10 +779,7 @@ function adopt(sessionId: string) {
   }
   persist()
   void loadSessions()
-  if (stopAfterCreate) {
-    stopAfterCreate = false
-    void interrupt()
-  }
+  // A Stop pressed meanwhile waits for `prompt` to answer: the turn is only registered then (see `send`).
 }
 
 export async function compact() {
@@ -776,20 +796,24 @@ export async function compact() {
 export async function interrupt() {
   const chat = state.chat
   if (!chat) return
-  if (!chat.sessionId) {
-    // The first message is still making its session: Stop takes effect as soon as the id is known.
-    if (creating) {
-      stopAfterCreate = true
-      setChat({ stopping: true })
-    }
+  // The first message is still making its session (even if its id is known: `created` comes before the turn is
+  // registered, so a stop now would be lost): Stop takes effect when `prompt` answers.
+  if (creating && (!chat.sessionId || chat.status.kind === "working")) {
+    stopAfterCreate = true
+    setChat({ stopping: true })
     return
   }
-  setChat({ stopping: true })
+  if (!chat.sessionId) return
+  await stopNow(chat.directory, chat.sessionId)
+}
+
+async function stopNow(directory: string, sessionId: string) {
+  setChat({ stopping: true }, sessionId)
   try {
-    await invoke("interrupt", { directory: chat.directory, sessionId: chat.sessionId })
+    await invoke("interrupt", { directory, sessionId })
   } catch (e) {
     // Still running: the button works again.
-    setChat({ stopping: false }, chat.sessionId)
+    setChat({ stopping: false }, sessionId)
     set({ notice: message(e) })
   }
 }
@@ -844,14 +868,22 @@ export async function pickModel(id: string, effort?: string | null) {
   const variant = effort !== undefined ? effort : info.variant && model.efforts.includes(info.variant) ? info.variant : null
   if (!chat.sessionId) {
     set({ info: { ...info, modelId: id, model: model.name, variant } })
+    clearModelFailure()
     return persist()
   }
   try {
     const next = await invoke<Info>("select_model", { directory: chat.directory, sessionId: chat.sessionId, model: id, variant })
     set({ info: next })
+    clearModelFailure()
   } catch (e) {
     set({ notice: message(e) })
   }
+}
+
+/** A model was picked: the banner that says the last one can't be used goes. */
+function clearModelFailure() {
+  const st = state.chat?.status
+  if (st?.kind === "failed" && st.errorKind === "model") setChat({ status: { kind: "idle" } })
 }
 
 // ---------------------------------------------------------------------------
@@ -900,7 +932,7 @@ export const dismissEditor = () => set((s) => ({ dismissed: editorKey(s.editor) 
 
 /** Sessions of this window with a turn running (the open one, and any left running after another was opened). */
 const busy = new Set<string>()
-const ENDS = new Set(["done", "failed", "interrupted"])
+const ENDS = new Set(["done", "failed", "interrupted", "refused"])
 
 function onEvent(e: CoreEvent) {
   const chat = state.chat
