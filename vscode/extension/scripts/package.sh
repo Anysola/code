@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Usage: scripts/package.sh <vsce-target> <host-binary-path>
+#   target: linux-x64 | linux-arm64 | win32-x64
+# Builds the webview and the extension, puts the host binary in bin/, optionally stamps the
+# version (ANYSOLA_VERSION, e.g. 1.7.0 from the tag), and writes anysola-code-<target>-<version>.vsix.
+set -euo pipefail
+
+target="${1:?vsce target (linux-x64, linux-arm64, win32-x64)}"
+binary="${2:?path to the anysola-code-host binary}"
+[ -f "$binary" ] || { echo "no such file: $binary" >&2; exit 1; }
+
+cd "$(dirname "$0")/.."
+name=anysola-code-host
+case "$target" in win32-*) name="$name.exe" ;; esac
+
+# The desktop's npm dependencies build the webview.
+[ -d ../../desktop/node_modules ] || (cd ../../desktop && npm ci)
+[ -d node_modules ] || npm ci
+npm run build
+
+rm -rf bin
+mkdir bin
+cp "$binary" "bin/$name"
+chmod +x "bin/$name"
+
+if [ -n "${ANYSOLA_VERSION:-}" ]; then
+  # The version is the tag's; package.json is restored afterwards so the tree stays at 0.0.0.
+  cp package.json package.json.orig
+  trap 'mv -f package.json.orig package.json' EXIT
+  npm version "$ANYSOLA_VERSION" --no-git-tag-version --allow-same-version >/dev/null
+fi
+
+npx vsce package --target "$target" --no-dependencies

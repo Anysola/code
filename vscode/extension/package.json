@@ -1,0 +1,110 @@
+{
+  "name": "anysola-code",
+  "publisher": "anysola",
+  "displayName": "Anysola Code",
+  "description": "Anysola Code, the coding agent, in VS Code.",
+  "version": "0.0.0",
+  "license": "MIT",
+  "icon": "icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Anysola/code"
+  },
+  "homepage": "https://www.anysola.com",
+  "categories": [
+    "AI",
+    "Chat"
+  ],
+  "engines": {
+    "vscode": "^1.110.0"
+  },
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Anysola Code runs commands and edits files on your behalf, so it only runs in a workspace you trust."
+    },
+    "virtualWorkspaces": false
+  },
+  "activationEvents": [
+    "onStartupFinished",
+    "onWebviewPanel:anysola.chat"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "anysola.open",
+        "title": "Open",
+        "category": "Anysola Code",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "anysola.openNewWindow",
+        "title": "Open in New Tab",
+        "category": "Anysola Code"
+      },
+      {
+        "command": "anysola.restartHost",
+        "title": "Restart",
+        "category": "Anysola Code"
+      },
+      {
+        "command": "anysola.showLog",
+        "title": "Show Log",
+        "category": "Anysola Code"
+      },
+      {
+        "command": "anysola.swallowKey",
+        "title": "Ignore Key (internal)",
+        "category": "Anysola Code"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "anysola.open",
+        "key": "ctrl+escape",
+        "mac": "cmd+escape",
+        "when": "!terminalFocus"
+      },
+      {
+        "command": "anysola.swallowKey",
+        "key": "ctrl+k",
+        "mac": "cmd+k",
+        "when": "activeWebviewPanelId == 'anysola.chat'"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "anysola.open",
+          "when": "activeEditor == workbench.editors.files.textFileEditor",
+          "group": "navigation@0"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "anysola.swallowKey",
+          "when": "false"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build:webview": "cd ../../desktop && npx vite build --config vite.vscode.config.ts",
+    "build:extension": "node esbuild.mjs",
+    "build": "npm run build:webview && npm run build:extension",
+    "typecheck": "tsc -p . && tsc -p ../webview",
+    "test": "node --test test/",
+    "package": "bash scripts/package.sh"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/vscode": "1.110.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

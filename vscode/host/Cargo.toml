@@ -1,0 +1,57 @@
+# The VS Code extension's host: the desktop shell's own `main.rs`, compiled against local shim
+# crates in place of `tauri` and its plugins (the shims speak `vscode/PROTOCOL.md` over stdio).
+# Its own workspace and lockfile, like `desktop/src-tauri`.
+[workspace]
+members = [
+    "shim/macros",
+    "shim/tauri",
+    "shim/plugin-dialog",
+    "shim/plugin-notification",
+    "shim/plugin-opener",
+    "shim/plugin-single-instance",
+    "shim/plugin-updater",
+    "shim/plugin-window-state",
+]
+
+[package]
+name = "anysola-code-host"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+autobins = false
+
+[[bin]]
+name = "anysola-code-host"
+path = "../../desktop/src-tauri/src/main.rs"
+# The shell's unit tests need the real runtime types; they run in `desktop/src-tauri`.
+test = false
+
+[dependencies]
+anysola-core = { path = "../../crates/core" }
+anysola-mcp = { path = "../../crates/mcp" }
+base64 = "0.22"
+ignore = "0.4"
+portable-pty = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tauri = { package = "anysola-host-tauri", path = "shim/tauri" }
+tauri-plugin-dialog = { package = "anysola-host-plugin-dialog", path = "shim/plugin-dialog" }
+tauri-plugin-notification = { package = "anysola-host-plugin-notification", path = "shim/plugin-notification" }
+tauri-plugin-opener = { package = "anysola-host-plugin-opener", path = "shim/plugin-opener" }
+tauri-plugin-single-instance = { package = "anysola-host-plugin-single-instance", path = "shim/plugin-single-instance" }
+tauri-plugin-updater = { package = "anysola-host-plugin-updater", path = "shim/plugin-updater" }
+tauri-plugin-window-state = { package = "anysola-host-plugin-window-state", path = "shim/plugin-window-state" }
+tokio = { version = "1", features = ["macros", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+strip = true
