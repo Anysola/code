@@ -1,6 +1,7 @@
 # Anysola Code release: on a tag push, build the desktop app's installers for Windows (NSIS, per-user) and Linux
 # (AppImage, .deb), sign them for the in-app updater, write the updater's manifest (latest-desktop.json), and
-# create the GitHub release that holds those four files.
+# create the GitHub release that holds those four files plus the VS Code extension's three .vsix packages
+# (anysola-code-vscode-<target>.vsix: linux-x64, linux-arm64, win32-x64; each holds its platform's host).
 #
 # Tag format: v<version>, for example v1.1.0. A manual run (workflow_dispatch) is a dry run: everything up to and
 # including the four release files (kept as the `release` artifact), nothing published.
@@ -107,15 +108,65 @@ jobs:
           path: dist-desktop
           if-no-files-found: error
 
+  vscode:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, os: ubuntu-24.04, exe: "" }
+          - { target: linux-arm64, os: ubuntu-24.04-arm, exe: "" }
+          - { target: win32-x64, os: windows-2025, exe: ".exe" }
+    name: vscode (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-27
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - name: Host
+        env:
+          ANYSOLA_VERSION: ${{ needs.version.outputs.version }}
+          CARGO_PROFILE_RELEASE_LTO: "true"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+        run: cargo build --locked --release --manifest-path vscode/host/Cargo.toml
+      - name: Package
+        env:
+          ANYSOLA_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          bash vscode/extension/scripts/package.sh ${{ matrix.target }} vscode/host/target/release/anysola-code-host${{ matrix.exe }}
+          mkdir dist-vscode
+          mv vscode/extension/*.vsix dist-vscode/anysola-code-vscode-${{ matrix.target }}.vsix
+          ls -la dist-vscode
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vscode-${{ matrix.target }}
+          path: dist-vscode
+          if-no-files-found: error
+
   assemble:
     # Runs on dry runs too, so the files a tag would publish can be checked first.
-    needs: [version, desktop]
+    needs: [version, desktop, vscode]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: desktop-*
           path: desktop
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: vscode-*
+          path: vscode
           merge-multiple: true
       - name: The updater's manifest and the release files
         env:
@@ -137,9 +188,10 @@ jobs:
           mkdir ../release
           cp anysola-code-desktop-windows-x64-setup.exe anysola-code-desktop-linux-x64.AppImage \
             anysola-code-desktop-linux-x64.deb latest-desktop.json ../release/
+          cp ../vscode/*.vsix ../release/
           cd ../release
           ls -la
-          test "$(ls | sort | tr '\n' ' ')" = "anysola-code-desktop-linux-x64.AppImage anysola-code-desktop-linux-x64.deb anysola-code-desktop-windows-x64-setup.exe latest-desktop.json "
+          test "$(ls | sort | tr '\n' ' ')" = "anysola-code-desktop-linux-x64.AppImage anysola-code-desktop-linux-x64.deb anysola-code-desktop-windows-x64-setup.exe anysola-code-vscode-linux-arm64.vsix anysola-code-vscode-linux-x64.vsix anysola-code-vscode-win32-x64.vsix latest-desktop.json "
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release
@@ -163,9 +215,45 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          test "$(ls release | wc -l)" -eq 4
+          test "$(ls release | wc -l)" -eq 7
           flags=()
           case "$VERSION" in *-*) flags+=(--prerelease) ;; esac
           gh release create "v$VERSION" release/* --repo "$GITHUB_REPOSITORY" --title "Anysola Code $VERSION" \
             --notes "Download: https://www.anysola.com/code (Windows, Linux). Installed apps update themselves. Changes: CHANGELOG.md." \
             --verify-tag "${flags[@]}"
+
+  vscode-publish:
+    # The extension to the VS Code Marketplace (publisher `anysola`) and Open VSX (namespace `anysola`, read by
+    # Cursor, Windsurf and VSCodium), after the GitHub release. A store whose token is not set is skipped; a
+    # prerelease (a `-` in the version) is not published, as the Marketplace takes plain versions only.
+    needs: [version, github-release]
+    if: github.ref_type == 'tag' && !contains(needs.version.outputs.version, '-')
+    runs-on: ubuntu-24.04
+    environment: release
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: vscode-*
+          path: vscode
+          merge-multiple: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - name: Publish
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          set -euo pipefail
+          ls -la vscode
+          test "$(ls vscode/*.vsix | wc -l)" -eq 3
+          if [ -n "$VSCE_PAT" ]; then
+            npx --yes @vscode/vsce@4.1.1 publish --packagePath vscode/*.vsix
+          else
+            echo "::warning::VSCE_PAT is not set: the Marketplace was skipped"
+          fi
+          if [ -n "$OVSX_PAT" ]; then
+            npx --yes ovsx@1.4.0 publish --packagePath vscode/*.vsix
+          else
+            echo "::warning::OVSX_PAT is not set: Open VSX was skipped"
+          fi

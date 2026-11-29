@@ -1,6 +1,6 @@
 # Anysola Code
 
-A coding agent for Anysola accounts, as a desktop app for Windows and Linux.
+A coding agent for Anysola accounts, as a desktop app for Windows and Linux and as a VS Code extension.
 
 Download: https://www.anysola.com/code. Account: https://account.anysola.com.
 
@@ -16,6 +16,18 @@ release page instead. The installers are not code-signed yet, so Windows shows S
 on first run.
 
 The first start opens a device sign-in at https://account.anysola.com/device in your browser.
+
+## VS Code
+
+The extension (`vscode/`) is the same app in a VS Code panel: `Ctrl+Esc` (or "Anysola Code: Open") opens it on the
+window's folder, and the agent edits that folder directly, so the editors show its changes. It runs the desktop
+app's own code in a helper process, `anysola-code-host`, shared by all VS Code windows; nothing else can connect to
+it (a socket or pipe only you can open, a key checked both ways).
+
+The extension keeps its own data in `~/.anysola-vscode`: sign in once in VS Code. On its first start it copies your
+personal config from `~/.anysola` (`config.json`, `AGENTS.md`, agents, commands, modes, skills); after that the two
+apps' settings are separate, and neither app's agent edits the other's config, instructions or database without
+asking. It does not run in Restricted Mode (untrusted folders). Platforms: Windows x64, Linux x64 and arm64.
 
 ## Coming from the terminal app
 

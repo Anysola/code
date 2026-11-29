@@ -1,7 +1,9 @@
 # CI on every push and pull request: format, lint and test the agent (crates/: core, mcp, testkit) and the desktop
 # app (desktop/: the window's types and build, then its Rust side) on the two platforms the app ships for,
 # Windows x64 and Linux x64. The full test suites run here, not on a developer's machine. A last job builds
-# the app unbundled for Linux arm64 and keeps it as an artifact, to try a commit on an arm64 machine.
+# the app unbundled for Linux arm64 and keeps it as an artifact, to try a commit on an arm64 machine. The
+# `vscode` job checks the VS Code extension: its host (the desktop's Rust side over a local socket) on Linux arm64
+# and Windows x64, the protocol drive and the extension's tests, and keeps an arm64 .vsix to try.
 #
 # Runners: the Linux x64 jobs run on Avrea (avrea.com), where the test job takes about a third of the time it
 # does on GitHub's runner. Windows and arm64 stay on GitHub's own: the repository is public, so they cost
@@ -154,3 +156,64 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           path: desktop/src-tauri/target/debug/anysola-desktop
+
+  vscode:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: linux-arm64, os: ubuntu-24.04-arm }
+          - { build: windows-x64, os: windows-2025 }
+    name: vscode (${{ matrix.build }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: vscode/host
+          key: vscode-${{ matrix.build }}
+          save-if: ${{ github.ref_type == 'branch' }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Host (format, clippy, build)
+        run: |
+          cargo fmt --manifest-path vscode/host/Cargo.toml --all --check
+          cargo clippy --locked --manifest-path vscode/host/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo build --locked --manifest-path vscode/host/Cargo.toml
+      - name: Host (protocol drive)
+        if: runner.os == 'Linux'
+        env:
+          GIT_AUTHOR_NAME: ci
+          GIT_AUTHOR_EMAIL: ci@example.com
+          GIT_COMMITTER_NAME: ci
+          GIT_COMMITTER_EMAIL: ci@example.com
+        run: python3 vscode/host/tests/drive.py --require-selftest
+      - name: Extension (types, tests, build)
+        run: |
+          (cd desktop && npm ci)
+          cd vscode/extension
+          npm ci
+          npm run typecheck
+          if [ "${{ runner.os }}" = Linux ]; then npm test; fi
+          npm run build
+      - name: Extension (package)
+        if: runner.os == 'Linux'
+        run: bash vscode/extension/scripts/package.sh linux-arm64 vscode/host/target/debug/anysola-code-host
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: anysola-code-vscode-linux-arm64-debug
+          if-no-files-found: error
+          retention-days: 14
+          path: vscode/extension/*.vsix

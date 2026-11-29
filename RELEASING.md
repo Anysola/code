@@ -2,13 +2,14 @@
 
 Releases go through `.github/workflows/release.yml` in `Anysola/code`. A tag `v<ver>` builds the desktop app for
 Windows x64 (NSIS, per-user) and Linux x64 (AppImage, .deb) with `--config '{"version":"<ver>"}'`, signs them for
-the updater and creates the GitHub release with four files:
+the updater, packages the VS Code extension for three platforms, and creates the GitHub release with seven files:
 
 | File | What reads it |
 |---|---|
 | `anysola-code-desktop-windows-x64-setup.exe` | www `/code` download link, the updater on Windows |
 | `anysola-code-desktop-linux-x64.AppImage` | www `/code` download link, the updater on Linux |
 | `anysola-code-desktop-linux-x64.deb` | www `/code` download link |
+| `anysola-code-vscode-linux-x64.vsix`, `-linux-arm64.vsix`, `-win32-x64.vsix` | the VS Code extension, each with its platform's `anysola-code-host`; installed with "Install from VSIX…" (Marketplace / Open VSX publishing is separate) |
 | `latest-desktop.json` | the updater: `version`, `pub_date`, `notes`, and per platform (`windows-x86_64`, `linux-x86_64`) the installer's `url` and `signature` |
 
 Installed apps from 1.0.6 on depend on these names, on the manifest's shape and on the updater key: none of them
@@ -17,7 +18,7 @@ may change. The `.sig` files are not uploaded; their contents are in the manifes
 ## Before the tag
 
 1. `main` is green in `ci` for the commit to be tagged; every push tests Windows x64 and Linux x64.
-2. Dry run: Actions → release → Run workflow. The `release` artifact holds exactly the four files above (the
+2. Dry run: Actions → release → Run workflow. The `release` artifact holds exactly the seven files above (the
    `assemble` job fails otherwise); check `latest-desktop.json` names both platforms.
 3. `CHANGELOG.md` has the version's entry (the release notes point to it).
 4. The app is tried end to end on Linux under Xvfb with the fake gateway, and on Windows when the change touches it.
@@ -25,8 +26,8 @@ may change. The `.sig` files are not uploaded; their contents are in the manifes
 ## Release
 
 1. `git tag v<ver> && git push origin v<ver>` (a `-` in the version makes a prerelease).
-2. Actions → release: version → desktop (2) → assemble → github-release.
-3. `gh release view v<ver> --repo Anysola/code`: title `Anysola Code <ver>`, the four files.
+2. Actions → release: version → desktop (2) + vscode (3) → assemble → github-release.
+3. `gh release view v<ver> --repo Anysola/code`: title `Anysola Code <ver>`, the seven files.
 4. `curl -sL https://github.com/Anysola/code/releases/download/v<ver>/latest-desktop.json` names `<ver>` and both
    platforms.
 5. Admin → Code → Release: set latest to `<ver>` (Admin only accepts a version with a GitHub Release). Installed
