@@ -13,7 +13,7 @@ on:
       store:
         description: "Which store"
         type: choice
-        options: [both, marketplace, openvsx]
+        options: [both, marketplace, openvsx, marketplace-status]
         default: both
 
 permissions:
@@ -27,7 +27,21 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
+      - name: Marketplace status
+        # Every target of the version as the publisher sees it, validation state and message included (the public
+        # gallery hides a target that is still validating or failed validation).
+        if: inputs.store == 'marketplace-status'
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          curl -sf -u ":$VSCE_PAT" -H 'Accept: application/json;api-version=7.2-preview.1' \
+            "https://marketplace.visualstudio.com/_apis/gallery/publishers/anysola/extensions/anysola-code?flags=1023" \
+            | jq --arg v "$VERSION" '{flags, versions: [.versions[] | select(.version == $v)
+                | {version, targetPlatform, flags, lastUpdated, validationResultMessage}]}'
       - name: The release's packages
+        if: inputs.store != 'marketplace-status'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
@@ -37,12 +51,12 @@ jobs:
           ls -la vscode
           test "$(ls vscode/*.vsix | wc -l)" -eq 3
       - name: Marketplace
-        if: inputs.store != 'openvsx'
+        if: inputs.store == 'both' || inputs.store == 'marketplace'
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: npx --yes @vscode/vsce@4.1.1 publish --skip-duplicate --packagePath vscode/*.vsix
       - name: Open VSX
-        if: inputs.store != 'marketplace'
+        if: inputs.store == 'both' || inputs.store == 'openvsx'
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
