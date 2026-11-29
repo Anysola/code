@@ -20,6 +20,9 @@ case "$target" in win32-*) name="$name.exe" ;; esac
 [ -d node_modules ] || npm ci
 npm run build
 
+# The Marketplace shows the changelog from the package root; the repo keeps one for the whole product.
+cp ../../CHANGELOG.md CHANGELOG.md
+
 rm -rf bin
 mkdir bin
 cp "$binary" "bin/$name"

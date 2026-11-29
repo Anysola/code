@@ -4,6 +4,21 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.8.2 (unreleased)
+
+- **VS Code: `Ctrl+Esc` on Windows:** it is the Start menu there and never reached VS Code; Windows now opens the
+  chat with `Ctrl+Shift+Q` (Linux keeps `Ctrl+Esc`). The Marketplace page now names the right minimum VS Code
+  version (1.106) and the plan needed (Pro, Team or a Code pack).
+- **VS Code: one "finished" notification:** the agent's own notification no longer shows beside the extension's;
+  `anysola.notifyWhenDone` decides, and "Open" goes to the session.
+- **VS Code: windows agree:** renaming or deleting sessions, and signing in or out, in one window updates the
+  others (the Sessions view, the chat) at once; the views say why they are empty (no folder, agent starting or
+  stopped, signed out) and show an error instead of an empty list.
+- **VS Code: the chat page asks the agent only for what it uses**, and always works in the open folder; an answer
+  too large to send fails that one command instead of cutting the window's connection; more secret files
+  (`.envrc`, `.git-credentials`, kubeconfig, keystores, Terraform state and variables, ...) are never attached
+  on their own.
+
 ## 1.8.1 (2026-11-29)
 
 - **VS Code: a sandboxed command can't connect to the agent:** with the shell sandbox on (Linux), the VS Code

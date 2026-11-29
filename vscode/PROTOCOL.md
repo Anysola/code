@@ -49,7 +49,9 @@
 - Results go only to the client that invoked (ids are per client). Events go to every connected client, in production
   order. Host requests go to the client whose invoke is running (also from the tasks and blocking calls it started);
   if that is not known, to the client that sent the latest message; with no client the request fails at once.
-  A client that leaves fails its pending requests. A client whose unsent queue passes 64 MiB is disconnected.
+  A client that leaves fails its pending requests. A client whose unsent queue passes 64 MiB is disconnected (it does not read). One answer that alone
+  would not fit (a line of 64 MiB or more) is not sent: that invoke gets `{"id", "err": "The answer was too large."}` and the
+  connection stays; an event that large is dropped and logged.
 - A client's disconnect never stops the host's work for other clients (turns go on). Terminals are per client: the
   host remembers which client opened each (`terminal_open`'s result `id`); `terminal_write/resize/ack/close` for a
   terminal that client did not open answer `err` "No such terminal."; `terminal_close_all` closes only that client's
@@ -72,6 +74,11 @@
   `{"id": 17, "err": "unknown command: <cmd>"}`. A panicking command answers `err` and the host keeps running.
 - Event (every `emit`/`emit_to`): `{"event": "core", "payload": <value>}`. ONE writer serializes every line, so
   lines leave in the order they were produced (the window relies on `started` before the message's parts).
+- Events the shim adds (no `payload`, sent to EVERY client, after the answer of the command that caused them, only when it
+  succeeded): `{"event":"sessionsChanged"}` after `rename_session`, `delete_session` and `delete_all_sessions` (read the
+  session list again, leave a session that is gone); `{"event":"authChanged"}` after `logout` and after `login_wait` answered
+  `signedIn: true` (read `auth_status` again). The extension passes both to the pages as ordinary `event` messages and
+  refreshes its Sessions view / sign-in state on them.
 - Host request (Rust needs VS Code): `{"req": 4, "kind": "<kind>", "args": {...}}`, answered by `{"re": 4, ...}`.
   Kinds (v1):
   - `dialog.open` `{directory: bool, multiple: bool, title?: string, defaultPath?: string, filters?: [{name, extensions[]}]}`
@@ -79,14 +86,21 @@
   - `dialog.save` `{title?, defaultPath?, filters?}` -> `ok`: string path | null.
   - `opener.url` `{url}` -> `ok`: null. The extension only opens `http:`/`https:`/`mailto:` with `vscode.env.openExternal`.
   - `opener.path` `{path, reveal: bool}` -> `ok`: null (reveal = show in OS file manager; else open in VS Code).
-  - `notify` `{title, body}` -> `ok`: null.
+  - `notify` `{title, body}` -> `ok`: null. The extension does NOT show it: the agent's own notifications duplicated the
+    extension's and ignored `anysola.notifyWhenDone`. The one notification is the extension's (see the end of this file).
   - `exit` `{code}` -> no answer needed; sent to EVERY client; the host runs its exit path and exits (from
     `AppHandle::exit`/`restart`, e.g. the desktop's `quit`).
 
 ## Webview <-> extension (postMessage), mirrors the above
-- webview -> ext: `{t: "invoke", id, cmd, args}`; ext -> webview: `{t: "result", id, ok}` / `{t: "result", id, err}`.
+- webview -> ext: `{t: "invoke", id, cmd, args}` (only the commands in `extension/src/allow.ts`, which
+  `test/allow.test.ts` keeps equal to the `invoke("...")` calls in `vscode/panel/src`; any other answers `err` "Not available here."; a
+  `prompt` / `run_command` whose `request.place` is neither absent nor `"folder"` is refused the same way); ext -> webview: `{t: "result", id, ok}` / `{t: "result", id, err}`.
 - ext -> webview: `{t: "event", event, payload}` (broadcast to every open Anysola webview).
 - webview -> ext: `{t: "opener.url", id, url}` answered with `{t: "result", id, ok|err}` (http, https and mailto only).
+- ext -> webview: `{t: "focus"}`: the chat was opened or focused by a command (the keybinding, the status bar, the editor
+  title button, "New Session", "Open" on a notification, a click in the Sessions view): put the cursor in the message box.
+  It follows any `newSession` / `openSession` / `mention` / `account` message sent for the same command, and is queued with
+  them for a page that is not showing.
 - ext -> webview: `{t: "host", state: "starting" | "ready" | "crashed", message?}`.
 - Ids are per-webview; the extension maps them to host ids.
 
@@ -129,4 +143,10 @@ commands are refused):
   the host has made its folder); `schemas/config.schema.json` validates the config files (`additionalProperties: true`).
 - Quick picks and modals: "Manage Saved Permissions" (`permissions`, `permission_forget`, `permission_forget_all`), "Delete All
   Sessions" (`delete_all_sessions`), the rename / delete of one session (`rename_session`, `delete_session`).
-- `anysola.notifyWhenDone`: a notification on the host's `done` event for a session of this folder while VS Code is not focused.
+- `anysola.notifyWhenDone`: the ONE "finished" notification, on the host's `done` event, shown by the window that has the
+  session's folder, only while VS Code is not focused and only when the setting is on, once per `done`, with an "Open" action that opens
+  the session in the chat. (Two windows on the same folder each show it.)
+- Welcome texts of the two views switch on context keys the extension sets: `anysola.hasFolder` (a local folder is open),
+  `anysola.hostState` (`starting` | `ready` | `crashed`), `anysola.signedOut` (`auth_status` said so). A view that cannot read its
+  list shows the error as its message line. The status bar item and the keybinding (`Ctrl+Esc` Linux,
+  `Ctrl+Shift+Q` Windows) open the chat; the status bar item exists only in a window with a folder.
