@@ -752,6 +752,8 @@ async fn edit(input: &Input, ctx: &ToolContext) -> ToolResult {
     let path = &input.path;
     let failed = || fail(format!("Unable to edit {path}"));
     let target = access::resolve(ctx, path, Some(Kind::File));
+    // Never the VS Code host's key: reading it back (or repointing it) has no use.
+    access::refuse_host_key(&target.absolute)?;
     // As `edit`: the whole read-change-ask-write runs under the file's lock.
     let _guard = ctx
         .locks

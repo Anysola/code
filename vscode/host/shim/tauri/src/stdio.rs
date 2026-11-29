@@ -202,6 +202,10 @@ fn before_main() {
             .and_then(|()| sys::redirect_stderr(&log.join("host-stderr.log")));
         if let Err(e) = redirected {
             eprintln!("anysola-code-host: no stderr log: {e}");
+            // Never the extension's pipe past this point: it lets go of it once we serve, and a
+            // later write to a closed pipe would panic. The null device swallows it instead.
+            let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+            let _ = sys::redirect_stderr(Path::new(null));
         }
     }
     // Decided under the lock: a first start lost to another window's (which created the folder

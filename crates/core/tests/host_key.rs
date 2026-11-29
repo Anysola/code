@@ -48,6 +48,12 @@ fn read_grep_and_glob_never_return_the_host_key() {
             // A link in the project to the key, as a sandboxed command could make one.
             ("read", json!({"path": "linked.json"})),
             ("grep", json!({"pattern": "token", "path": "linked.json"})),
+            // Writing or editing it is refused too (repointing it would steer the windows).
+            ("write", json!({"path": key, "content": "{}"})),
+            (
+                "edit",
+                json!({"path": key, "oldString": "token", "newString": "t"}),
+            ),
         ];
         let done = results(request).len();
         match calls.get(done) {
@@ -86,7 +92,15 @@ fn read_grep_and_glob_never_return_the_host_key() {
         ))
         .unwrap();
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&key, env.home.project().join("linked.json")).unwrap();
+    {
+        std::os::unix::fs::symlink(&key, env.home.project().join("linked.json")).unwrap();
+        // An instruction file that is the key: never read into the system prompt.
+        std::os::unix::fs::symlink(&key, env.home.project().join("AGENTS.md")).unwrap();
+        assert!(matches!(
+            anysola_core::paths::read_text(&env.home.project().join("AGENTS.md"), 1 << 20),
+            Err(anysola_core::paths::Unread::HostKey)
+        ));
+    }
     let runtime = runtime();
     let core = runtime.block_on(common::core(&env));
     let (session, _) = core.open(&Target::New, false).unwrap();
@@ -106,9 +120,27 @@ fn read_grep_and_glob_never_return_the_host_key() {
         .rfind(|r| !r.is_title())
         .expect("a request");
     let results = results(&last);
-    assert_eq!(results.len(), 7, "{results:#?}");
+    assert_eq!(results.len(), 9, "{results:#?}");
     let all = serde_json::to_string(&results).unwrap();
     assert!(!all.contains(SECRET), "the key leaked: {all}");
+    for request in gateway.messages() {
+        assert!(
+            !request.json().to_string().contains(SECRET),
+            "the key reached a request (system prompt?)"
+        );
+    }
+    assert!(
+        std::fs::read_to_string(&key).unwrap().contains(SECRET),
+        "the key was changed"
+    );
+    for refused in &results[7..] {
+        assert!(
+            serde_json::to_string(refused)
+                .unwrap()
+                .contains("no tool reads or changes it"),
+            "{refused:#?}"
+        );
+    }
     assert!(
         all.contains("not the key"),
         "a neighbour of the key is still searched: {all}"
@@ -119,7 +151,7 @@ fn read_grep_and_glob_never_return_the_host_key() {
         assert!(
             serde_json::to_string(refused)
                 .unwrap()
-                .contains("never read by a tool"),
+                .contains("no tool reads or changes it"),
             "{refused:#?}"
         );
     }

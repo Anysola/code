@@ -404,6 +404,27 @@ def serve_part(binary, require_selftest):
             m = closed_without_ready(c)
             check(label + " is closed without a ready", m is None, m)
 
+        # A client in another mount namespace (what the shell sandbox gives every command) is
+        # never served, even with the right token: it gets no challenge.
+        probe = ("import json,os,socket,sys\n"
+                 "s=socket.socket(socket.AF_UNIX);s.settimeout(8);s.connect(sys.argv[1])\n"
+                 "s.sendall((json.dumps({'hello':{'protocol':2,'nonce':os.urandom(32).hex()}})+'\\n').encode())\n"
+                 "try:\n d=s.recv(4096)\nexcept Exception:\n d=b''\n"
+                 "print('CHALLENGE' if b'challenge' in d else 'NOTHING')\n")
+        plain = subprocess.run([sys.executable, "-c", probe, info["endpoint"]], capture_output=True, text=True, timeout=30)
+        check("a client in the host's own namespace gets a challenge (the probe works)", "CHALLENGE" in plain.stdout,
+              (plain.stdout, plain.stderr[-300:]))
+        userns = subprocess.run(["unshare", "-Urm", "true"], capture_output=True)
+        if userns.returncode == 0:
+            other = subprocess.run(["unshare", "-Urm", sys.executable, "-c", probe, info["endpoint"]],
+                                   capture_output=True, text=True, timeout=30)
+            check("a client in another mount namespace is never served", "NOTHING" in other.stdout,
+                  (other.stdout, other.stderr[-300:]))
+        elif os.environ.get("ANYSOLA_REQUIRE_USERNS") == "1":
+            check("ANYSOLA_REQUIRE_USERNS=1 but `unshare -Urm` can't run here", False, userns.stderr[-300:])
+        else:
+            print("skip the other-namespace check: `unshare -Urm` can't run here")
+
         # Two clients.
         a = connect(info)
         run_checks(a, work, version)

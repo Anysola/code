@@ -169,10 +169,52 @@ impl Paths {
     }
 }
 
+/// The VS Code host's keys as files (each app data folder's `host.json`), to tell an opened
+/// file or a walked entry by what it is rather than by its name: a link or a second name of a
+/// key is the key. Load once per search. Unix: by device and inode; elsewhere it knows nothing
+/// and [`is_host_key`]'s path rules are what hold (there is no shell sandbox there).
+pub struct HostKeys {
+    #[cfg(unix)]
+    ids: Vec<(u64, u64)>,
+}
+
+impl HostKeys {
+    pub fn load() -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let home = home_dir();
+            let ids = APP_DATA_DIRS
+                .iter()
+                .filter_map(|d| std::fs::metadata(home.join(d).join("host.json")).ok())
+                .map(|m| (m.dev(), m.ino()))
+                .collect();
+            HostKeys { ids }
+        }
+        #[cfg(not(unix))]
+        HostKeys {}
+    }
+
+    /// Whether this file (its metadata, as opened or walked) is one of the keys.
+    pub fn holds(&self, meta: &std::fs::Metadata) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            self.ids.contains(&(meta.dev(), meta.ino()))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = meta;
+            false
+        }
+    }
+}
+
 /// Whether `path` is the VS Code host's key (`host.json` of an app data folder, or its temp copy
-/// `host.json.<pid>.tmp`): with it, anything that can reach the host's socket drives the host
-/// (an unsandboxed terminal, settings, answers to its own asks). The agent's read and search tools
-/// never return it, whatever the permission rules say; the shell sandbox hides it too.
+/// `host.json.<pid>.tmp`): with it, anything that can reach the host's socket could try to drive
+/// the host. The agent's read and search tools and its text loaders (instructions, skills,
+/// agents, commands) never return it, whatever the permission rules say; the shell sandbox hides
+/// it too, and the host serves no sandboxed command anyway (`vscode/host`, mount namespace).
 pub fn is_host_key(path: &Path) -> bool {
     // By the file itself, so a link to it (made in the project by a sandboxed command) is the
     // key too: the real path, and on Unix the same file under another name.
@@ -205,17 +247,18 @@ pub fn is_host_key(path: &Path) -> bool {
     if in_data_dir(path) || in_data_dir(&real(path)) {
         return true;
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if let Ok(meta) = std::fs::metadata(path) {
-            return dirs.iter().any(|d| {
-                std::fs::metadata(d.join("host.json"))
-                    .is_ok_and(|key| key.dev() == meta.dev() && key.ino() == meta.ino())
-            });
-        }
-    }
-    false
+    std::fs::metadata(path).is_ok_and(|meta| HostKeys::load().holds(&meta))
+}
+
+/// For a walk that does not follow links: whether this entry is a key, by its metadata first
+/// (cheap) and by its path only when its name could be one.
+pub fn walked_host_key(path: &Path, meta: &std::fs::Metadata, keys: &HostKeys) -> bool {
+    keys.holds(meta)
+        || path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.to_ascii_lowercase().starts_with("host.json"))
+            && is_host_key(path)
 }
 
 pub(crate) fn home_dir() -> PathBuf {
@@ -273,6 +316,8 @@ pub const DOCUMENT_CAP: u64 = 1 << 20;
 pub enum Unread {
     /// Not a regular file after following symlinks (a device, a pipe, a folder).
     NotAFile,
+    /// The VS Code host's key ([`is_host_key`]), by its path or as opened.
+    HostKey,
     TooLarge,
     Io(std::io::Error),
 }
@@ -289,6 +334,14 @@ pub fn read_text(path: &Path, cap: u64) -> Result<String, Unread> {
         return Err(Unread::TooLarge);
     }
     let file = std::fs::File::open(path).map_err(Unread::Io)?;
+    // Checked on what was opened, so a link swapped after a path check can't slip through.
+    if is_host_key(path)
+        || file
+            .metadata()
+            .is_ok_and(|opened| HostKeys::load().holds(&opened))
+    {
+        return Err(Unread::HostKey);
+    }
     let mut bytes = Vec::new();
     file.take(cap + 1)
         .read_to_end(&mut bytes)

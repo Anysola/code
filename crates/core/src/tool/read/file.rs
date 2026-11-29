@@ -100,6 +100,11 @@ pub(super) fn read(path: &Path, page: Page) -> Result<Content, ReadError> {
         return Err(ReadError::NotFileOrDirectory);
     }
     let mut file = File::open(path).map_err(io_error)?;
+    // The path was checked before (`access::refuse_host_key`); this checks what was opened.
+    let opened = file.metadata().map_err(io_error)?;
+    if crate::paths::HostKeys::load().holds(&opened) || crate::paths::is_host_key(path) {
+        return Err(ReadError::Failed);
+    }
     let mut first = Vec::new();
     (&mut file)
         .take(FIRST_CHUNK)

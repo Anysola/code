@@ -110,6 +110,28 @@ mod imp {
         tokio: Option<UnixListener>,
     }
 
+    /// Whether the peer runs in the host's own mount namespace, by its pid at connect time
+    /// (`SO_PEERCRED`). Fail-closed: a peer whose namespace can't be read is not ours. The
+    /// shell sandbox (bwrap) always makes a new mount namespace, so whatever a sandboxed command
+    /// learns (the key, the socket's path), it is never served. Linux only: elsewhere there is
+    /// no shell sandbox to hold.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn same_mount_namespace(stream: &tokio::net::UnixStream) -> bool {
+        let Some(pid) = stream.peer_cred().ok().and_then(|c| c.pid()) else {
+            return false;
+        };
+        let ns = |who: &str| std::fs::read_link(format!("/proc/{who}/ns/mnt")).ok();
+        match (ns("self"), ns(&pid.to_string())) {
+            (Some(ours), Some(theirs)) => ours == theirs,
+            _ => false,
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn same_mount_namespace(_: &tokio::net::UnixStream) -> bool {
+        true
+    }
+
     impl Listener {
         pub fn bind(data: &Path) -> io::Result<Self> {
             let mut path = data.join("host.sock");
@@ -149,9 +171,16 @@ mod imp {
                 .tokio
                 .as_ref()
                 .ok_or_else(|| io::Error::other("no listener"))?;
-            let (stream, _) = listener.accept().await?;
-            let (read, write) = stream.into_split();
-            Ok((Box::new(read), Box::new(write)))
+            loop {
+                let (stream, _) = listener.accept().await?;
+                if !same_mount_namespace(&stream) {
+                    // A sandboxed command (bwrap always gives it a mount namespace of its own) is
+                    // never served, even with the token: the sandbox would not hold otherwise.
+                    continue;
+                }
+                let (read, write) = stream.into_split();
+                return Ok((Box::new(read), Box::new(write)));
+            }
         }
 
         pub fn cleaner(&self) -> Box<dyn Fn() + Send + Sync> {

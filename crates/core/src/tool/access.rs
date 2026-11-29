@@ -484,7 +484,7 @@ pub async fn authorize_external(ctx: &ToolContext, targets: &[&Target]) -> Resul
 pub fn refuse_host_key(path: &Path) -> Result<(), ToolError> {
     if crate::paths::is_host_key(path) {
         return Err(ToolError::execution(format!(
-            "{} is Anysola Code's own key and is never read by a tool.",
+            "{} is Anysola Code's own key: no tool reads or changes it.",
             path.display()
         )));
     }

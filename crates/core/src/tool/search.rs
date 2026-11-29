@@ -45,6 +45,8 @@ pub fn files<'a>(
     hidden: bool,
     stop: &'a AtomicBool,
 ) -> impl Iterator<Item = PathBuf> + 'a {
+    // The VS Code host's keys are never listed or searched, whatever name or link they are under.
+    let keys = crate::paths::HostKeys::load();
     WalkBuilder::new(root)
         .hidden(!hidden)
         .add_custom_ignore_filename(".rgignore")
@@ -54,8 +56,12 @@ pub fn files<'a>(
         .take_while(|_| !stop.load(Ordering::Relaxed))
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
+        .filter(move |entry| {
+            entry
+                .metadata()
+                .is_ok_and(|meta| !crate::paths::walked_host_key(entry.path(), &meta, &keys))
+        })
         .map(ignore::DirEntry::into_path)
-        .filter(|path| !crate::paths::is_host_key(path))
 }
 
 /// Sets the flag when dropped, so an abandoned blocking search winds down.

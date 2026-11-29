@@ -123,6 +123,8 @@ export function readInfo(home: string): { raw: string; info: HostInfo } | null {
     const i = v as Record<string, unknown>
     if (typeof i.endpoint !== "string" || typeof i.token !== "string" || typeof i.version !== "string") return null
     if (typeof i.protocol !== "number") return null
+    // Ours always writes 64 hex: anything else was not written by a host of ours.
+    if (!/^[0-9a-f]{64}$/i.test(i.token)) return null
     return { raw, info: { protocol: i.protocol, version: i.version, pid: Number(i.pid) || 0, endpoint: i.endpoint, token: i.token } }
   } catch {
     return null
@@ -325,6 +327,15 @@ export class Host {
 
   /** Whether something answers at the endpoint (a host file can outlive a crashed host). */
   #alive(info: HostInfo): Promise<boolean> {
+    // The process host.json names must be running: a listener someone else put on a stale
+    // endpoint does not keep this window waiting.
+    if (info.pid > 0) {
+      try {
+        process.kill(info.pid, 0)
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ESRCH") return Promise.resolve(false)
+      }
+    }
     return new Promise((ok) => {
       const s = net.connect(info.endpoint)
       const done = (v: boolean) => {
@@ -446,17 +457,18 @@ export class Host {
     const h = this.#hello
     if (this.#state !== "starting" || !h || h.proved) return
     const p = (payload ?? {}) as { protocol?: unknown; proof?: unknown; nonce?: unknown }
+    // Whoever answers must know the token (a host of ours, not another user's process on the
+    // path) before anything it says, its protocol included, is acted on.
+    const want = proofOf(h.token, "host", h.nonce)
+    const got = typeof p.proof === "string" && /^[0-9a-f]{64}$/i.test(p.proof) ? Buffer.from(p.proof, "hex") : null
+    if (!got || got.length !== want.length || !timingSafeEqual(got, want)) {
+      return this.#refuse("The agent did not prove it is ours; not using it.\n")
+    }
     if (p.protocol !== PROTOCOL) {
       this.#opts.onLog(`The agent speaks protocol ${String(p.protocol)}, this extension speaks ${PROTOCOL}.\n`)
       this.#socket?.destroy()
       this.#finish("The agent does not match this version of the extension.")
       return
-    }
-    // Whoever answers must know the token (a host of ours, not another user's process on the path).
-    const want = proofOf(h.token, "host", h.nonce)
-    const got = typeof p.proof === "string" && /^[0-9a-f]{64}$/i.test(p.proof) ? Buffer.from(p.proof, "hex") : null
-    if (!got || got.length !== want.length || !timingSafeEqual(got, want)) {
-      return this.#refuse("The agent did not prove it is ours; not using it.\n")
     }
     if (typeof p.nonce !== "string" || !/^[0-9a-f]{64}$/i.test(p.nonce)) {
       return this.#refuse("The agent's challenge was malformed; not using it.\n")

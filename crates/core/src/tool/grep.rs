@@ -113,6 +113,7 @@ fn search_file(
     found: &mut Vec<Match>,
     max: usize,
     stop: &AtomicBool,
+    keys: &crate::paths::HostKeys,
 ) {
     let sink = Lossy(|line, text: &str| {
         found.push(Match {
@@ -122,8 +123,18 @@ fn search_file(
         });
         Ok(found.len() < max && !stop.load(Ordering::Relaxed))
     });
-    // Unreadable files are skipped, as rg does with `--no-messages`.
-    let _ = searcher.search_path(matcher, path, sink);
+    // Unreadable files are skipped, as rg does with `--no-messages`. Opened here and checked on
+    // what was opened: a link swapped to the VS Code host's key after the walk is still refused.
+    let Ok(file) = std::fs::File::open(path) else {
+        return;
+    };
+    let refused = file.metadata().map_or(true, |opened| {
+        crate::paths::walked_host_key(path, &opened, keys)
+    });
+    if refused {
+        return;
+    }
+    let _ = searcher.search_file(matcher, &file, sink);
 }
 
 /// What a search found: the matches shown, and how many files with matches were left out
@@ -154,6 +165,7 @@ fn find(
     readable: &dyn Fn(&Path) -> bool,
 ) -> Found {
     let mut found = Found::default();
+    let keys = crate::paths::HostKeys::load();
     let globs: Vec<&str> = include.into_iter().chain([EXCLUDE_GIT]).collect();
     let Some(overrides) = search::overrides(root, &globs) else {
         return found;
@@ -162,7 +174,7 @@ fn find(
     let add = |searcher: &mut Searcher, file: &Path, found: &mut Found| {
         let mut here = Vec::new();
         let room = max - found.matches.len();
-        search_file(searcher, matcher, file, &mut here, room, stop);
+        search_file(searcher, matcher, file, &mut here, room, stop, &keys);
         if here.is_empty() {
             return;
         }

@@ -6,10 +6,11 @@ branch.
 
 ## 1.8.1 (2026-11-29)
 
-- **VS Code: the agent's key stays out of the agent's reach:** the read, search and file-list tools never return
-  the VS Code extension's connection key (`~/.anysola-vscode/host.json`), also through a link to it, whatever the
-  permission rules say; with the shell sandbox on, commands see neither the key nor the agent's socket. Before, a
-  sandboxed command could read the key with the agent's own tools and drive the agent outside the sandbox.
+- **VS Code: a sandboxed command can't drive the agent:** with the shell sandbox on (Linux), the VS Code
+  extension's agent no longer serves a connection from a sandboxed command at all, whatever it knows; before, one
+  that got hold of the connection key could open an unsandboxed terminal through it. The agent's tools and the
+  files it loads (instructions, skills, agents, commands) also never read or change that key
+  (`~/.anysola-vscode/host.json`), also through a link to it, whatever the permission rules say.
 - **VS Code: the connection key never goes over the connection:** the extension and its agent now each prove they
   know the key without sending it, so a stale connection name re-created by another user of the computer learns
   nothing. The 1.8.0 agent and the 1.8.1 extension do not talk to each other: after the update, a window waits

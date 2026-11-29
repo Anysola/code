@@ -159,6 +159,7 @@ jobs:
           # Nothing above glibc 2.28 that is required (a weak symbol is looked up at run time).
           newest=$(readelf -V "$bin" | awk '/Name: GLIBC_/ && $5 != "WEAK" {print $3}' | sed 's/GLIBC_//' | sort -V | tail -1)
           echo "newest required glibc: $newest"
+          test -n "$newest"
           test "$(printf '%s\n2.28\n' "$newest" | sort -V | tail -1)" = "2.28"
           # And it really starts on a glibc 2.28 system.
           docker run --rm -v "$PWD/$bin:/host:ro" "$IMAGE" /host --version
