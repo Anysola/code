@@ -8,6 +8,8 @@ set -euo pipefail
 target="${1:?vsce target (linux-x64, linux-arm64, win32-x64)}"
 binary="${2:?path to the anysola-code-host binary}"
 [ -f "$binary" ] || { echo "no such file: $binary" >&2; exit 1; }
+# Absolute before the cd below: a path relative to the caller's folder would miss.
+binary="$(cd "$(dirname "$binary")" && pwd)/$(basename "$binary")"
 
 cd "$(dirname "$0")/.."
 name=anysola-code-host
