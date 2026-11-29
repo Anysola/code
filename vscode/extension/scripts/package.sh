@@ -26,9 +26,10 @@ cp "$binary" "bin/$name"
 chmod +x "bin/$name"
 
 if [ -n "${ANYSOLA_VERSION:-}" ]; then
-  # The version is the tag's; package.json is restored afterwards so the tree stays at 0.0.0.
+  # The version is the tag's; package.json and its lock are restored afterwards so the tree stays at 0.0.0.
   cp package.json package.json.orig
-  trap 'mv -f package.json.orig package.json' EXIT
+  cp package-lock.json package-lock.json.orig
+  trap 'mv -f package.json.orig package.json; mv -f package-lock.json.orig package-lock.json' EXIT
   npm version "$ANYSOLA_VERSION" --no-git-tag-version --allow-same-version >/dev/null
 fi
 
