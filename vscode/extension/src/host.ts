@@ -6,6 +6,7 @@ import { execFile, spawn } from "node:child_process"
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { readFileSync } from "node:fs"
 import * as net from "node:net"
+import { tmpdir } from "node:os"
 import * as path from "node:path"
 
 /** The host protocol this extension speaks (vscode/PROTOCOL.md). */
@@ -114,6 +115,21 @@ export function infoPath(home: string): string {
   return path.join(home, ".anysola-vscode", "host.json")
 }
 
+/**
+ * Where a host of ours listens: `<home>/.anysola-vscode/host.sock`, a `host.sock` in a private
+ * temp folder `anysola-code-<16 hex>` (a long home path), or the pipe `\\.\pipe\anysola-code-<32 hex>`.
+ */
+export function isOurEndpoint(endpoint: string, home: string): boolean {
+  if (/^\\\\\.\\pipe\\anysola-code-[0-9a-f]{32}$/i.test(endpoint)) return true
+  if (endpoint === path.join(home, ".anysola-vscode", "host.sock")) return true
+  const dir = path.dirname(endpoint)
+  return (
+    path.basename(endpoint) === "host.sock" &&
+    /^anysola-code-[0-9a-f]{16}$/.test(path.basename(dir)) &&
+    path.dirname(dir) === tmpdir()
+  )
+}
+
 /** The file's content as text (to tell one host from the next) and parsed; null when unusable. */
 export function readInfo(home: string): { raw: string; info: HostInfo } | null {
   try {
@@ -123,8 +139,10 @@ export function readInfo(home: string): { raw: string; info: HostInfo } | null {
     const i = v as Record<string, unknown>
     if (typeof i.endpoint !== "string" || typeof i.token !== "string" || typeof i.version !== "string") return null
     if (typeof i.protocol !== "number") return null
-    // Ours always writes 64 hex: anything else was not written by a host of ours.
+    // Ours always writes 64 hex and one of its own endpoints: anything else was not written by a
+    // host of ours (a rewritten host.json must not point a window at someone else's socket).
     if (!/^[0-9a-f]{64}$/i.test(i.token)) return null
+    if (!isOurEndpoint(i.endpoint, home)) return null
     return { raw, info: { protocol: i.protocol, version: i.version, pid: Number(i.pid) || 0, endpoint: i.endpoint, token: i.token } }
   } catch {
     return null

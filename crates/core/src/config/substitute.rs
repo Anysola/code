@@ -35,6 +35,11 @@ const MAX_FILE: u64 = 1 << 20;
 /// a project document (a device or a pipe could hang the load), is refused with the reason.
 fn read(path: &Path, project: bool) -> Result<String, &'static str> {
     use std::io::Read;
+    // The VS Code host's key is never put into a config (a project's agent description would
+    // carry it to the model).
+    if crate::paths::is_host_key(path) {
+        return Err("it is Anysola Code's own key");
+    }
     let Ok(meta) = std::fs::metadata(path) else {
         return Ok(String::new());
     };
@@ -47,6 +52,12 @@ fn read(path: &Path, project: bool) -> Result<String, &'static str> {
     let Ok(file) = std::fs::File::open(path) else {
         return Ok(String::new());
     };
+    if file
+        .metadata()
+        .is_ok_and(|opened| crate::paths::HostKeys::load().holds(&opened))
+    {
+        return Err("it is Anysola Code's own key");
+    }
     let mut bytes = Vec::new();
     if file.take(MAX_FILE + 1).read_to_end(&mut bytes).is_err() {
         return Ok(String::new());

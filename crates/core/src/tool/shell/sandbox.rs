@@ -90,6 +90,29 @@ impl SandboxConfig {
     }
 }
 
+/// The user's runtime folders (`$XDG_RUNTIME_DIR`, `/run/user/<uid>`) as real paths, once each.
+#[cfg(target_os = "linux")]
+fn runtime_dirs() -> Vec<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let mut dirs = Vec::new();
+    let from_env = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let by_uid = std::fs::metadata("/proc/self")
+        .ok()
+        .map(|m| PathBuf::from(format!("/run/user/{}", m.uid())));
+    for dir in from_env.into_iter().chain(by_uid) {
+        if !dir.is_absolute() || dir == Path::new("/") {
+            continue;
+        }
+        let Ok(real) = std::fs::canonicalize(&dir) else {
+            continue;
+        };
+        if real.is_dir() && real != Path::new("/") && !dirs.contains(&real) {
+            dirs.push(real);
+        }
+    }
+    dirs
+}
+
 /// Returns the `bwrap` binary path if bubblewrap is installed and functional on this machine.
 #[cfg(target_os = "linux")]
 pub fn bwrap_path() -> Option<&'static Path> {
@@ -253,6 +276,30 @@ fn build_bwrap_args(
     if !network {
         out.push("--unshare-net".into());
     }
+    // Services that start processes outside the sandbox on request: the user's runtime folder
+    // (systemd's user manager and D-Bus: `systemd-run --user` runs anything unsandboxed) is
+    // replaced by an empty one, and the container daemons' sockets are hidden. Abstract sockets
+    // (X11) stay reachable unless the network is off too.
+    for dir in runtime_dirs() {
+        if !root.starts_with(&dir) {
+            let dir = dir.to_string_lossy().into_owned();
+            out.extend(["--tmpfs".into(), dir]);
+        }
+    }
+    for socket in [
+        "/run/docker.sock",
+        "/run/podman/podman.sock",
+        "/run/containerd/containerd.sock",
+    ] {
+        let real = std::fs::canonicalize(socket).unwrap_or_else(|_| PathBuf::from(socket));
+        if std::fs::symlink_metadata(&real)
+            .is_ok_and(|m| !m.is_dir() && !m.file_type().is_symlink())
+        {
+            let real = real.to_string_lossy().into_owned();
+            out.extend(["--ro-bind".into(), "/dev/null".into(), real]);
+        }
+    }
+    out.extend(["--unsetenv".into(), "DBUS_SESSION_BUS_ADDRESS".into()]);
     // Clear uppercase `NPM_CONFIG_CACHE` so host overrides never shadow `npm_config_cache`.
     out.extend(["--unsetenv".into(), "NPM_CONFIG_CACHE".into()]);
     // Redirect temp and toolchain caches into either the persistent per-session cache dir or the

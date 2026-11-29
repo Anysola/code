@@ -7,7 +7,7 @@ import { after } from "node:test"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { Host, InvokeError, LineSplitter, RestartGate, forgetBinaryVersions, readInfo, type HostAnswer, type HostOptions, type HostRequest } from "../src/host.ts"
+import { Host, InvokeError, LineSplitter, RestartGate, forgetBinaryVersions, isOurEndpoint, readInfo, type HostAnswer, type HostOptions, type HostRequest } from "../src/host.ts"
 
 const fake = fileURLToPath(new URL("./fake-host.mjs", import.meta.url))
 const exit3 = fileURLToPath(new URL("./exit3.mjs", import.meta.url))
@@ -322,4 +322,14 @@ test("RestartGate: one automatic restart per window", () => {
   assert.equal(g.allow(1000), true)
   assert.equal(g.allow(30_000), false)
   assert.equal(g.allow(61_001), true)
+})
+
+test("host.json may only name one of our own endpoints", () => {
+  const h = "/home/u"
+  assert.equal(isOurEndpoint("/home/u/.anysola-vscode/host.sock", h), true)
+  assert.equal(isOurEndpoint(path.join(tmpdir(), "anysola-code-0123456789abcdef", "host.sock"), h), true)
+  assert.equal(isOurEndpoint("\\\\.\\pipe\\anysola-code-" + "a".repeat(32), h), true)
+  assert.equal(isOurEndpoint("/home/u/proj/anysola-code-0123456789abcdef/host.sock", h), false)
+  assert.equal(isOurEndpoint("/home/u/proj/fake.sock", h), false)
+  assert.equal(isOurEndpoint("\\\\.\\pipe\\evil", h), false)
 })

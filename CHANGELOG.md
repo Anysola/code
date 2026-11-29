@@ -6,11 +6,15 @@ branch.
 
 ## 1.8.1 (2026-11-29)
 
-- **VS Code: a sandboxed command can't drive the agent:** with the shell sandbox on (Linux), the VS Code
-  extension's agent no longer serves a connection from a sandboxed command at all, whatever it knows; before, one
-  that got hold of the connection key could open an unsandboxed terminal through it. The agent's tools and the
-  files it loads (instructions, skills, agents, commands) also never read or change that key
+- **VS Code: a sandboxed command can't connect to the agent:** with the shell sandbox on (Linux), the VS Code
+  extension's agent serves no connection from a sandboxed command, whatever it knows; before, one that got hold of
+  the connection key could open an unsandboxed terminal through it. The agent's tools, the files it loads
+  (instructions, skills, agents, commands) and `{file:…}` in a config never read or change that key
   (`~/.anysola-vscode/host.json`), also through a link to it, whatever the permission rules say.
+- **Shell sandbox: no way out through the user's services:** sandboxed commands no longer see the user's runtime
+  folder (`$XDG_RUNTIME_DIR`: systemd's user manager and D-Bus, through which `systemd-run --user` started anything
+  outside the sandbox) or the Docker, Podman and containerd sockets. The sandbox stays experimental and off by
+  default.
 - **VS Code: the connection key never goes over the connection:** the extension and its agent now each prove they
   know the key without sending it, so a stale connection name re-created by another user of the computer learns
   nothing. The 1.8.0 agent and the 1.8.1 extension do not talk to each other: after the update, a window waits

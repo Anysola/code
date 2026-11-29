@@ -62,8 +62,17 @@ fn a_sandboxed_command_cannot_reach_the_vscode_host() {
     for d in [&data, &elsewhere, &project] {
         std::fs::create_dir_all(d).unwrap();
     }
+    // A user runtime folder with a service socket in it (systemd's and D-Bus's live there:
+    // `systemd-run --user` would start anything outside the sandbox).
+    let runtime = dir.path().join("run-user");
+    std::fs::create_dir_all(&runtime).unwrap();
     // SAFETY: the only test in this binary.
-    unsafe { std::env::set_var("HOME", &home) };
+    unsafe {
+        std::env::set_var("HOME", &home);
+        std::env::set_var("XDG_RUNTIME_DIR", &runtime);
+    }
+    let service = runtime.join("bus");
+    let _c = UnixListener::bind(&service).unwrap();
     let in_data = data.join("host.sock");
     let named = elsewhere.join("host.sock");
     let _a = UnixListener::bind(&in_data).unwrap();
@@ -74,7 +83,7 @@ fn a_sandboxed_command_cannot_reach_the_vscode_host() {
     )
     .unwrap();
 
-    for socket in [&in_data, &named] {
+    for socket in [&in_data, &named, &service] {
         assert!(
             connects(false, &project, socket),
             "unsandboxed, {} connects (else the test proves nothing)",

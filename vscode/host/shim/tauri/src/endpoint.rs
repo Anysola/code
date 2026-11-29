@@ -117,14 +117,16 @@ mod imp {
     /// no shell sandbox to hold.
     #[cfg(target_os = "linux")]
     pub(crate) fn same_mount_namespace(stream: &tokio::net::UnixStream) -> bool {
+        let ns = |who: &str| std::fs::read_link(format!("/proc/{who}/ns/mnt")).ok();
+        // No namespaces to read here at all (WSL 1, some gVisor): no bwrap sandbox can run
+        // either, so there is nothing to tell apart.
+        let Some(ours) = ns("self") else {
+            return true;
+        };
         let Some(pid) = stream.peer_cred().ok().and_then(|c| c.pid()) else {
             return false;
         };
-        let ns = |who: &str| std::fs::read_link(format!("/proc/{who}/ns/mnt")).ok();
-        match (ns("self"), ns(&pid.to_string())) {
-            (Some(ours), Some(theirs)) => ours == theirs,
-            _ => false,
-        }
+        ns(&pid.to_string()).is_some_and(|theirs| theirs == ours)
     }
 
     #[cfg(not(target_os = "linux"))]
