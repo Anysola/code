@@ -6,6 +6,18 @@ branch.
 
 ## 1.8.2 (unreleased)
 
+- **VS Code: what you type stays:** `Alt+K` adds the selection where the cursor is instead of replacing the
+  message being written; a message that could not be sent comes back only into an empty box (otherwise a note
+  offers it), also after the chat was hidden; a queued message's "Edit" no longer wipes the box.
+- **VS Code: the chat says why it can't send:** at a limit (with the reset time and "Use a saved reset"), without a
+  plan or Code pack ("Redeem a code"), with a model the plan lacks ("Choose another model"), offline ("Retry") or
+  signed out; the message box warns when a Code pack runs low.
+- **VS Code: the message box has the focus** when the chat is opened by its shortcut, a command or "New session";
+  opening a session from the Sessions view or a notification while the chat loads opens that session.
+- **VS Code: Stop and Send do what they say:** a failed stop no longer leaves the button disabled, Stop works while
+  the first message is still starting the session, a second Enter then is not lost, and with text in the box
+  during a turn the button queues it. Signing out says so first when a session runs, and a failed sign-out says
+  why. High contrast themes show focus and borders, and diff lines keep their + and −.
 - **VS Code: `Ctrl+Esc` on Windows:** it is the Start menu there and never reached VS Code; Windows now opens the
   chat with `Ctrl+Shift+Q` (Linux keeps `Ctrl+Esc`). The Marketplace page now names the right minimum VS Code
   version (1.106) and the plan needed (Pro, Team or a Code pack).
