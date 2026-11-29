@@ -20,6 +20,23 @@ pub struct Store {
     /// The capture scope: the session directory relative to the worktree (`.` for the root).
     scope: String,
     last_pack: Mutex<Option<Instant>>,
+    /// Serializes what takes git's index lock (capture, restore), shared by every store over the
+    /// same store directory in this process: a capture that lost the lock to a concurrent one
+    /// (the Review pane's refresh during a step) returned `None`, and a step without its end
+    /// tree never lists its files.
+    index: std::sync::Arc<Mutex<()>>,
+}
+
+/// The index lock of one store directory, the same for every [`Store`] over it.
+fn index_lock(git_dir: &Path) -> std::sync::Arc<Mutex<()>> {
+    static LOCKS: std::sync::OnceLock<
+        Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<Mutex<()>>>>,
+    > = std::sync::OnceLock::new();
+    let mut locks = LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    locks.entry(git_dir.to_path_buf()).or_default().clone()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -75,10 +92,11 @@ impl Store {
             .to_string_lossy()
             .replace('\\', "/");
         Some(Store {
-            git_dir,
             work_tree,
             scope: if scope.is_empty() { ".".into() } else { scope },
             last_pack: Mutex::new(None),
+            index: index_lock(&git_dir),
+            git_dir,
         })
     }
 
@@ -157,6 +175,7 @@ impl Store {
 
     /// The current files of the scope as a tree id. Untracked files over 2 MiB are left out.
     pub fn capture(&self) -> Option<String> {
+        let _index = self.index.lock().unwrap_or_else(|e| e.into_inner());
         let scope = self.scope.as_str();
         let _ = self.run(&["update-index", "-q", "--refresh"]);
         let mut paths = self.list(&["ls-files", "-z", "--modified", "--deleted", "--", scope]);
@@ -257,6 +276,7 @@ impl Store {
     /// touched when a tree can't be read.
     pub fn restore(&self, files: &[(String, String)]) -> Result<(), String> {
         self.readable(files)?;
+        let _index = self.index.lock().unwrap_or_else(|e| e.into_inner());
         for (path, _) in files {
             plain_parents(&self.work_tree, path)?;
         }
@@ -691,6 +711,35 @@ mod tests {
             .status
             .success();
         assert!(ok, "git {args:?}");
+    }
+
+    /// A capture racing another (the Review pane's refresh during a running step) must not lose
+    /// to the index lock: a lost step capture drops that step's files from Review for good.
+    #[test]
+    fn concurrent_captures_all_succeed() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("p");
+        std::fs::create_dir_all(&project).unwrap();
+        git(&project, &["init", "-q"]);
+        for n in 0..40 {
+            std::fs::write(project.join(format!("f{n}.txt")), "one\n").unwrap();
+        }
+        git(&project, &["add", "."]);
+        git(&project, &["commit", "-q", "-m", "init"]);
+        let store =
+            std::sync::Arc::new(Store::open(&root.path().join("data"), "pid", &project).unwrap());
+        for round in 0..5 {
+            std::fs::write(project.join("f0.txt"), format!("round {round}\n")).unwrap();
+            let threads: Vec<_> = (0..4)
+                .map(|_| {
+                    let store = store.clone();
+                    std::thread::spawn(move || store.capture().is_some())
+                })
+                .collect();
+            for thread in threads {
+                assert!(thread.join().unwrap(), "a capture failed in round {round}");
+            }
+        }
     }
 
     #[test]

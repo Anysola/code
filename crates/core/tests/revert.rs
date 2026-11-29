@@ -198,3 +198,86 @@ fn a_notebook_edit_is_captured_and_reverted() {
         changed
     );
 }
+
+/// The main folder (no worktree) with a committed file: an edit and a command in one turn, then
+/// a failing repeat of the edit in the next, still list the edited file in Review.
+#[test]
+fn a_failed_repeat_edit_keeps_the_earlier_edit_listed() {
+    let gateway = FakeGateway::start(|request, _| {
+        let body = request.body.clone();
+        if request.is_title()
+            || body.contains("toolu_e2")
+            || (body.contains("toolu_e1") && !body.contains("turn two"))
+        {
+            return text(request, "done");
+        }
+        let model = request.json()["model"].as_str().unwrap().to_string();
+        let path = body
+            .split("Working directory: ")
+            .nth(1)
+            .and_then(|rest| rest.split("\\n").next())
+            .unwrap()
+            .to_string();
+        let edit = json!({"path": format!("{path}/hello.txt"),
+            "oldString": "hello world", "newString": "hello desktop"});
+        if body.contains("turn two") {
+            return Reply::Sse {
+                body: Stream::new()
+                    .tool("toolu_e2", "edit", edit)
+                    .finish(&model, Some(1)),
+            };
+        }
+        Reply::Sse {
+            body: Stream::new()
+                .tool("toolu_e1", "edit", edit)
+                .tool(
+                    "toolu_s1",
+                    "shell",
+                    json!({"command": "echo ok > checked.txt"}),
+                )
+                .finish(&model, Some(1)),
+        }
+    });
+    let env = env(&gateway.url);
+    let project = env.home.project();
+    std::fs::write(project.join("hello.txt"), "hello world").unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(&project)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["init", "-q"]);
+    git(&["add", "hello.txt"]);
+    git(&["commit", "-q", "-m", "init"]);
+    let runtime = runtime();
+    let core = runtime.block_on(common::core(&env));
+    let (session, _) = core.open(&Target::New, false).unwrap();
+    runtime
+        .block_on(core.prompt(&session.id, prompt("turn one"), TurnOptions::default()))
+        .unwrap();
+    runtime
+        .block_on(core.prompt(&session.id, prompt("turn two"), TurnOptions::default()))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "hello desktop"
+    );
+    let changes = core.session_changes(&session.id).unwrap().unwrap();
+    let mut files: Vec<&str> = changes
+        .iter()
+        .map(|c| c["file"].as_str().unwrap())
+        .collect();
+    files.sort();
+    assert_eq!(files, ["checked.txt", "hello.txt"], "{changes:?}");
+    core.restore_file(&session.id, "hello.txt").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "hello world"
+    );
+}
