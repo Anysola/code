@@ -97,7 +97,7 @@
     "build:extension": "node esbuild.mjs",
     "build": "npm run build:webview && npm run build:extension",
     "typecheck": "tsc -p . && tsc -p ../webview",
-    "test": "node --test test/",
+    "test": "node --test test/*.test.ts",
     "package": "bash scripts/package.sh"
   },
   "devDependencies": {
