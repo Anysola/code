@@ -52,19 +52,21 @@ fn a_sandboxed_command_cannot_reach_the_vscode_host() {
         return;
     }
     // Outside /tmp: the sandbox's private /tmp would hide the socket for the wrong reason.
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/sandbox-tests");
+    // Short: a socket path has at most ~107 bytes, and CI's checkout path is long.
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/sbx");
     std::fs::create_dir_all(&base).unwrap();
+    let base = std::fs::canonicalize(&base).unwrap();
     let dir = tempfile::tempdir_in(&base).unwrap();
     let home = dir.path().join("home");
     let data = home.join(".anysola-vscode");
-    let elsewhere = dir.path().join("long-path-socket");
+    let elsewhere = dir.path().join("s");
     let project = home.join("proj");
     for d in [&data, &elsewhere, &project] {
         std::fs::create_dir_all(d).unwrap();
     }
     // A user runtime folder with a service socket in it (systemd's and D-Bus's live there:
     // `systemd-run --user` would start anything outside the sandbox).
-    let runtime = dir.path().join("run-user");
+    let runtime = dir.path().join("r");
     std::fs::create_dir_all(&runtime).unwrap();
     // SAFETY: the only test in this binary.
     unsafe {
