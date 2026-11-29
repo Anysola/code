@@ -24,7 +24,10 @@ sessions, and the chat opens in the side bar on the right (`Ctrl+Esc`). The open
 context (`Alt+K` adds a selection), and an edit that asks first opens in VS Code's diff with Accept and Reject. The
 agent edits the window's folder directly. It runs the desktop app's own code in a helper process,
 `anysola-code-host`, shared by all VS Code windows; nothing else can connect to it (a socket or pipe only you can
-open, a key checked both ways). Settings, usage, MCP, hooks and Review open from the chat's menu.
+open, a key checked both ways). Everything else is VS Code's own: the settings are in VS Code's Settings
+(`Anysola Code`), the agent's config opens as a file with completion and hover, MCP servers have their own view in
+the activity bar, and plan and usage, saved permissions and what a project asks to run sit in the chat. Only the
+chat is a webview.
 
 The extension keeps its own data in `~/.anysola-vscode`: sign in once in VS Code. On its first start it copies your
 personal config from `~/.anysola` (`config.json`, `AGENTS.md`, agents, commands, modes, skills); after that the two

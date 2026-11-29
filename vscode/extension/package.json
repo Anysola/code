@@ -31,8 +31,10 @@
   },
   "activationEvents": [
     "onStartupFinished",
-    "onWebviewPanel:anysola.tab",
-    "onWebviewPanel:anysola.full"
+    "onView:anysola.sessions",
+    "onView:anysola.mcp",
+    "onView:anysola.chat",
+    "onWebviewPanel:anysola.tab"
   ],
   "contributes": {
     "commands": [
@@ -56,11 +58,6 @@
       {
         "command": "anysola.openNewWindow",
         "title": "Open in New Tab",
-        "category": "Anysola Code"
-      },
-      {
-        "command": "anysola.openFull",
-        "title": "Open Full View",
         "category": "Anysola Code"
       },
       {
@@ -91,9 +88,91 @@
         "category": "Anysola Code"
       },
       {
-        "command": "anysola.swallowKey",
-        "title": "Ignore Key (internal)",
+        "command": "anysola.account",
+        "title": "Account and Usage",
+        "category": "Anysola Code",
+        "icon": "$(account)"
+      },
+      {
+        "command": "anysola.openSettings",
+        "title": "Settings",
+        "category": "Anysola Code",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "anysola.openConfig",
+        "title": "Open Config",
+        "category": "Anysola Code",
+        "icon": "$(json)"
+      },
+      {
+        "command": "anysola.openInstructions",
+        "title": "Open Personal Instructions",
         "category": "Anysola Code"
+      },
+      {
+        "command": "anysola.managePermissions",
+        "title": "Manage Saved Permissions",
+        "category": "Anysola Code"
+      },
+      {
+        "command": "anysola.deleteAllSessions",
+        "title": "Delete All Sessions",
+        "category": "Anysola Code"
+      },
+      {
+        "command": "anysola.renameSession",
+        "title": "Rename Session",
+        "category": "Anysola Code",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "anysola.deleteSession",
+        "title": "Delete Session",
+        "category": "Anysola Code",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "anysola.mcp.add",
+        "title": "Add MCP Server",
+        "category": "Anysola Code",
+        "icon": "$(add)"
+      },
+      {
+        "command": "anysola.mcp.refresh",
+        "title": "Refresh MCP Servers",
+        "category": "Anysola Code",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "anysola.mcp.enable",
+        "title": "Enable MCP Server",
+        "category": "Anysola Code",
+        "icon": "$(play)"
+      },
+      {
+        "command": "anysola.mcp.disable",
+        "title": "Disable MCP Server",
+        "category": "Anysola Code",
+        "icon": "$(circle-slash)"
+      },
+      {
+        "command": "anysola.mcp.retry",
+        "title": "Retry MCP Server",
+        "category": "Anysola Code",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "anysola.mcp.signIn",
+        "title": "Sign In to MCP Server",
+        "category": "Anysola Code",
+        "icon": "$(sign-in)"
+      },
+      {
+        "command": "anysola.mcp.signOut",
+        "title": "Sign Out of MCP Server",
+        "category": "Anysola Code",
+        "icon": "$(sign-out)"
       }
     ],
     "keybindings": [
@@ -108,12 +187,6 @@
         "key": "alt+k",
         "mac": "alt+k",
         "when": "editorTextFocus && editorHasSelection"
-      },
-      {
-        "command": "anysola.swallowKey",
-        "key": "ctrl+k",
-        "mac": "cmd+k",
-        "when": "activeWebviewPanelId == 'anysola.full'"
       }
     ],
     "menus": {
@@ -143,10 +216,6 @@
       ],
       "commandPalette": [
         {
-          "command": "anysola.swallowKey",
-          "when": "false"
-        },
-        {
           "command": "anysola.diffAccept",
           "when": "anysola.diffActive"
         },
@@ -161,13 +230,143 @@
         {
           "command": "anysola.openSession",
           "when": "false"
+        },
+        {
+          "command": "anysola.renameSession",
+          "when": "false"
+        },
+        {
+          "command": "anysola.deleteSession",
+          "when": "false"
+        },
+        {
+          "command": "anysola.mcp.enable",
+          "when": "false"
+        },
+        {
+          "command": "anysola.mcp.disable",
+          "when": "false"
+        },
+        {
+          "command": "anysola.mcp.retry",
+          "when": "false"
+        },
+        {
+          "command": "anysola.mcp.signIn",
+          "when": "false"
+        },
+        {
+          "command": "anysola.mcp.signOut",
+          "when": "false"
         }
       ],
       "view/title": [
         {
           "command": "anysola.newSession",
           "when": "view == anysola.sessions",
-          "group": "navigation"
+          "group": "navigation@1"
+        },
+        {
+          "command": "anysola.account",
+          "when": "view == anysola.sessions",
+          "group": "navigation@2"
+        },
+        {
+          "command": "anysola.deleteAllSessions",
+          "when": "view == anysola.sessions",
+          "group": "9_data"
+        },
+        {
+          "command": "anysola.managePermissions",
+          "when": "view == anysola.sessions",
+          "group": "9_data"
+        },
+        {
+          "command": "anysola.openConfig",
+          "when": "view == anysola.sessions",
+          "group": "1_files"
+        },
+        {
+          "command": "anysola.openInstructions",
+          "when": "view == anysola.sessions",
+          "group": "1_files"
+        },
+        {
+          "command": "anysola.mcp.add",
+          "when": "view == anysola.mcp",
+          "group": "navigation@1"
+        },
+        {
+          "command": "anysola.mcp.refresh",
+          "when": "view == anysola.mcp",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "anysola.renameSession",
+          "when": "view == anysola.sessions && viewItem == session",
+          "group": "inline@1"
+        },
+        {
+          "command": "anysola.deleteSession",
+          "when": "view == anysola.sessions && viewItem == session",
+          "group": "inline@2"
+        },
+        {
+          "command": "anysola.renameSession",
+          "when": "view == anysola.sessions && viewItem == session",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "anysola.deleteSession",
+          "when": "view == anysola.sessions && viewItem == session",
+          "group": "1_edit@2"
+        },
+        {
+          "command": "anysola.mcp.enable",
+          "when": "view == anysola.mcp && viewItem =~ /^mcp:disabled/",
+          "group": "inline@1"
+        },
+        {
+          "command": "anysola.mcp.retry",
+          "when": "view == anysola.mcp && viewItem =~ /^mcp:failed/",
+          "group": "inline@1"
+        },
+        {
+          "command": "anysola.mcp.signIn",
+          "when": "view == anysola.mcp && viewItem =~ /:oauth-out/ && viewItem =~ /^mcp:(connected|failed|needs_auth|pending)/",
+          "group": "inline@2"
+        },
+        {
+          "command": "anysola.mcp.disable",
+          "when": "view == anysola.mcp && viewItem =~ /^mcp:(connected|failed|needs_auth|pending)/",
+          "group": "inline@3"
+        },
+        {
+          "command": "anysola.mcp.enable",
+          "when": "view == anysola.mcp && viewItem =~ /^mcp:disabled/",
+          "group": "1_server"
+        },
+        {
+          "command": "anysola.mcp.disable",
+          "when": "view == anysola.mcp && viewItem =~ /^mcp:(connected|failed|needs_auth|pending)/",
+          "group": "1_server"
+        },
+        {
+          "command": "anysola.mcp.retry",
+          "when": "view == anysola.mcp && viewItem =~ /^mcp:(failed|needs_auth)/",
+          "group": "1_server"
+        },
+        {
+          "command": "anysola.mcp.signIn",
+          "when": "view == anysola.mcp && viewItem =~ /:oauth-out/",
+          "group": "2_account"
+        },
+        {
+          "command": "anysola.mcp.signOut",
+          "when": "view == anysola.mcp && viewItem =~ /:oauth-in/",
+          "group": "2_account"
         }
       ]
     },
@@ -192,6 +391,11 @@
         {
           "id": "anysola.sessions",
           "name": "Sessions"
+        },
+        {
+          "id": "anysola.mcp",
+          "name": "MCP Servers",
+          "visibility": "collapsed"
         }
       ],
       "anysolaChat": [
@@ -206,17 +410,79 @@
       {
         "view": "anysola.sessions",
         "contents": "No sessions in this folder yet.\n[New session](command:anysola.newSession)"
+      },
+      {
+        "view": "anysola.mcp",
+        "contents": "No MCP servers are set up.\n[Add Server](command:anysola.openConfig)"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Anysola Code",
+      "properties": {
+        "anysola.defaultMode": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "edits",
+            "auto",
+            "plan"
+          ],
+          "enumDescriptions": [
+            "Ask before every edit and command",
+            "Edit files without asking; ask before commands",
+            "Run without asking, except where a rule says to ask or refuse",
+            "Read and plan; change nothing until you approve"
+          ],
+          "default": "edits",
+          "scope": "application",
+          "markdownDescription": "The mode a new session starts in. You can change it in the chat for one session."
+        },
+        "anysola.defaultModel": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "markdownDescription": "The model a new session starts with, by its id or name (for example `claude-sonnet-5-5`). Empty uses your account's default."
+        },
+        "anysola.attachEditorContext": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Offer the file open in the editor, and its selection, with your message. A file outside the folder or one that may hold secrets is never added on its own."
+        },
+        "anysola.notifyWhenDone": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show a notification when a session finishes while VS Code is not the focused window."
+        }
+      }
+    },
+    "jsonValidation": [
+      {
+        "fileMatch": [
+          "**/.anysola-vscode/config.json",
+          "**/.anysola/config.json",
+          "**/.anysola/anysola.json",
+          "anysola.json",
+          "anysola.jsonc"
+        ],
+        "url": "./schemas/config.schema.json"
+      }
+    ],
+    "configurationDefaults": {
+      "files.associations": {
+        "**/.anysola-vscode/config.json": "jsonc",
+        "**/.anysola/config.json": "jsonc",
+        "**/.anysola/anysola.json": "jsonc",
+        "**/anysola.json": "jsonc"
+      }
+    }
   },
   "scripts": {
-    "build:webview": "cd ../../desktop && npx vite build --config vite.vscode.config.ts",
     "build:extension": "node esbuild.mjs",
-    "build": "npm run build:webview && npm run build:panel && npm run build:extension",
-    "typecheck": "tsc -p . && tsc -p ../webview && tsc -p ../panel",
+    "build:panel": "cd ../panel && npx vite build",
+    "build": "npm run build:panel && npm run build:extension",
+    "typecheck": "tsc -p . && tsc -p ../panel",
     "test": "node --test test/*.test.ts",
-    "package": "bash scripts/package.sh",
-    "build:panel": "cd ../panel && npx vite build"
+    "package": "bash scripts/package.sh"
   },
   "devDependencies": {
     "@types/node": "22.20.7",

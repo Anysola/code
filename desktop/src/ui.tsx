@@ -7,7 +7,6 @@ import { extendTailwindMerge } from "tailwind-merge"
 
 import { getBridge } from "./bridge"
 import { parsePatch, type DiffLine } from "./patch"
-import { inVsCode } from "./vscode"
 
 // Grafit's added sizes are sizes, not colours: without this, a colour class after one drops it.
 const twMerge = extendTailwindMerge({ extend: { theme: { text: ["3xs", "2xs", "dense", "md"] } } })
@@ -68,8 +67,7 @@ export function TitleBar({
       <div className="flex h-full min-w-0 flex-1 items-center">
         {children}
       </div>
-      {/* VS Code owns its window: the panel has no controls of its own. */}
-      {controls && !inVsCode && <WindowControls />}
+      {controls && <WindowControls />}
     </div>
   )
 }

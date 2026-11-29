@@ -1,0 +1,1042 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Anysola Code config",
+  "description": "The agent's settings. Comments and trailing commas are allowed. Keys not listed here are still read.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "model": {
+      "type": "string",
+      "description": "The default model, provider/model (for example anysola/claude-sonnet-5-5). Empty follows your account."
+    },
+    "small_model": {
+      "type": "string",
+      "description": "The model for titles and small jobs."
+    },
+    "default_agent": {
+      "type": "string",
+      "description": "The agent new sessions start with."
+    },
+    "shell": {
+      "type": "string",
+      "description": "The shell commands run in."
+    },
+    "websearch": {
+      "type": "boolean",
+      "description": "Let the agent search the web."
+    },
+    "theme": {
+      "type": "string",
+      "description": "Unused by the VS Code extension."
+    },
+    "instructions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "description": "A file, a glob, or an https URL."
+      },
+      "description": "Extra instruction files or URLs added to every session."
+    },
+    "skills": {
+      "description": "Where skills are read from.",
+      "type": [
+        "array",
+        "object"
+      ]
+    },
+    "permission": {
+      "description": "What the agent may do without asking: one effect for everything, or a map from tool to an effect or to patterns.",
+      "oneOf": [
+        {
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "enum": [
+                  "allow",
+                  "ask",
+                  "deny"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "enum": [
+                    "allow",
+                    "ask",
+                    "deny"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "permissions": {
+      "type": "array",
+      "description": "Permission rules, in order.",
+      "items": {
+        "type": "object",
+        "description": "One permission rule.",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "What it covers, for example shell, edit, read, webfetch, mcp.use, or * for all."
+          },
+          "resource": {
+            "type": "string",
+            "description": "A pattern for what the action touches, or * for anything."
+          },
+          "effect": {
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ]
+          },
+          "agent": {
+            "type": "string",
+            "description": "Only for this agent."
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "tools": {
+      "type": "object",
+      "description": "Turn a tool on or off.",
+      "additionalProperties": {
+        "type": "boolean"
+      }
+    },
+    "policies": {
+      "description": "Policy statements.",
+      "type": [
+        "array",
+        "object"
+      ]
+    },
+    "mcp": {
+      "type": "object",
+      "description": "MCP servers: `servers` holds them by name.",
+      "properties": {
+        "servers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "description": "An MCP server: local (a command) or remote (a URL).",
+            "properties": {
+              "type": {
+                "enum": [
+                  "local",
+                  "remote"
+                ]
+              },
+              "command": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Local: the command and its arguments."
+              },
+              "environment": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "url": {
+                "type": "string",
+                "description": "Remote: the address."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "oauth": {
+                "description": "Sign in with OAuth (true, false, or its settings).",
+                "type": [
+                  "boolean",
+                  "object"
+                ]
+              },
+              "disabled": {
+                "type": "boolean"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "timeout": {
+                "type": [
+                  "number",
+                  "object"
+                ],
+                "description": "Milliseconds, or startup / catalog / execution."
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "timeout": {
+          "type": [
+            "number",
+            "object"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "hooks": {
+      "type": "object",
+      "description": "Commands run at moments of a session.",
+      "properties": {
+        "PreToolUse": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "matcher": {
+                "type": "string",
+                "description": "Which tools (a name or a pattern); empty matches all."
+              },
+              "hooks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "command"
+                    },
+                    "command": {
+                      "type": "string",
+                      "description": "The command line to run."
+                    },
+                    "shell": {
+                      "type": "string",
+                      "description": "The shell to run it in."
+                    },
+                    "timeout": {
+                      "type": "number",
+                      "description": "Seconds before it is stopped."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "description": "PreToolUse"
+        },
+        "PostToolUse": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "matcher": {
+                "type": "string",
+                "description": "Which tools (a name or a pattern); empty matches all."
+              },
+              "hooks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "command"
+                    },
+                    "command": {
+                      "type": "string",
+                      "description": "The command line to run."
+                    },
+                    "shell": {
+                      "type": "string",
+                      "description": "The shell to run it in."
+                    },
+                    "timeout": {
+                      "type": "number",
+                      "description": "Seconds before it is stopped."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "description": "PostToolUse"
+        },
+        "UserPromptSubmit": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "matcher": {
+                "type": "string",
+                "description": "Which tools (a name or a pattern); empty matches all."
+              },
+              "hooks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "command"
+                    },
+                    "command": {
+                      "type": "string",
+                      "description": "The command line to run."
+                    },
+                    "shell": {
+                      "type": "string",
+                      "description": "The shell to run it in."
+                    },
+                    "timeout": {
+                      "type": "number",
+                      "description": "Seconds before it is stopped."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "description": "UserPromptSubmit"
+        },
+        "Stop": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "matcher": {
+                "type": "string",
+                "description": "Which tools (a name or a pattern); empty matches all."
+              },
+              "hooks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "command"
+                    },
+                    "command": {
+                      "type": "string",
+                      "description": "The command line to run."
+                    },
+                    "shell": {
+                      "type": "string",
+                      "description": "The shell to run it in."
+                    },
+                    "timeout": {
+                      "type": "number",
+                      "description": "Seconds before it is stopped."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "description": "Stop"
+        },
+        "SessionStart": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "matcher": {
+                "type": "string",
+                "description": "Which tools (a name or a pattern); empty matches all."
+              },
+              "hooks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "command"
+                    },
+                    "command": {
+                      "type": "string",
+                      "description": "The command line to run."
+                    },
+                    "shell": {
+                      "type": "string",
+                      "description": "The shell to run it in."
+                    },
+                    "timeout": {
+                      "type": "number",
+                      "description": "Seconds before it is stopped."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "description": "SessionStart"
+        },
+        "SessionEnd": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "matcher": {
+                "type": "string",
+                "description": "Which tools (a name or a pattern); empty matches all."
+              },
+              "hooks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "command"
+                    },
+                    "command": {
+                      "type": "string",
+                      "description": "The command line to run."
+                    },
+                    "shell": {
+                      "type": "string",
+                      "description": "The shell to run it in."
+                    },
+                    "timeout": {
+                      "type": "number",
+                      "description": "Seconds before it is stopped."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "description": "SessionEnd"
+        },
+        "PreCompact": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "matcher": {
+                "type": "string",
+                "description": "Which tools (a name or a pattern); empty matches all."
+              },
+              "hooks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "command"
+                    },
+                    "command": {
+                      "type": "string",
+                      "description": "The command line to run."
+                    },
+                    "shell": {
+                      "type": "string",
+                      "description": "The shell to run it in."
+                    },
+                    "timeout": {
+                      "type": "number",
+                      "description": "Seconds before it is stopped."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "description": "PreCompact"
+        },
+        "Notification": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "matcher": {
+                "type": "string",
+                "description": "Which tools (a name or a pattern); empty matches all."
+              },
+              "hooks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "command"
+                    },
+                    "command": {
+                      "type": "string",
+                      "description": "The command line to run."
+                    },
+                    "shell": {
+                      "type": "string",
+                      "description": "The shell to run it in."
+                    },
+                    "timeout": {
+                      "type": "number",
+                      "description": "Seconds before it is stopped."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "description": "Notification"
+        },
+        "SubagentStop": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "matcher": {
+                "type": "string",
+                "description": "Which tools (a name or a pattern); empty matches all."
+              },
+              "hooks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "command"
+                    },
+                    "command": {
+                      "type": "string",
+                      "description": "The command line to run."
+                    },
+                    "shell": {
+                      "type": "string",
+                      "description": "The shell to run it in."
+                    },
+                    "timeout": {
+                      "type": "number",
+                      "description": "Seconds before it is stopped."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "description": "SubagentStop"
+        }
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "matcher": {
+              "type": "string",
+              "description": "Which tools (a name or a pattern); empty matches all."
+            },
+            "hooks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "command"
+                  },
+                  "command": {
+                    "type": "string",
+                    "description": "The command line to run."
+                  },
+                  "shell": {
+                    "type": "string",
+                    "description": "The shell to run it in."
+                  },
+                  "timeout": {
+                    "type": "number",
+                    "description": "Seconds before it is stopped."
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          },
+          "additionalProperties": true
+        }
+      }
+    },
+    "disable_hooks": {
+      "type": "boolean"
+    },
+    "formatter": {
+      "description": "Formatters run after edits: false or a map by name.",
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Use $FILE for the file."
+              },
+              "extensions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "File extensions, with the dot."
+              },
+              "environment": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "disabled": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      ]
+    },
+    "lsp": {
+      "description": "Language servers: true or false, or a map by language.",
+      "type": [
+        "boolean",
+        "object"
+      ]
+    },
+    "sandbox": {
+      "description": "Run shell commands in a sandbox: true, or settings such as {\"network\": false}.",
+      "type": [
+        "boolean",
+        "object"
+      ]
+    },
+    "agent": {
+      "type": "object",
+      "description": "Agents by id.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "When to use it."
+          },
+          "model": {
+            "type": "string",
+            "description": "provider/model id."
+          },
+          "variant": {
+            "type": "string",
+            "description": "Effort."
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Its instructions."
+          },
+          "steps": {
+            "type": "integer"
+          },
+          "disable": {
+            "type": "boolean"
+          },
+          "permission": {
+            "description": "Rules for this agent.",
+            "type": [
+              "string",
+              "object",
+              "array"
+            ]
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One permission rule.",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "description": "What it covers, for example shell, edit, read, webfetch, mcp.use, or * for all."
+                },
+                "resource": {
+                  "type": "string",
+                  "description": "A pattern for what the action touches, or * for anything."
+                },
+                "effect": {
+                  "enum": [
+                    "allow",
+                    "ask",
+                    "deny"
+                  ]
+                },
+                "agent": {
+                  "type": "string",
+                  "description": "Only for this agent."
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "tools": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "agents": {
+      "type": "object",
+      "description": "Agents by id.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "When to use it."
+          },
+          "model": {
+            "type": "string",
+            "description": "provider/model id."
+          },
+          "variant": {
+            "type": "string",
+            "description": "Effort."
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Its instructions."
+          },
+          "steps": {
+            "type": "integer"
+          },
+          "disable": {
+            "type": "boolean"
+          },
+          "permission": {
+            "description": "Rules for this agent.",
+            "type": [
+              "string",
+              "object",
+              "array"
+            ]
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One permission rule.",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "description": "What it covers, for example shell, edit, read, webfetch, mcp.use, or * for all."
+                },
+                "resource": {
+                  "type": "string",
+                  "description": "A pattern for what the action touches, or * for anything."
+                },
+                "effect": {
+                  "enum": [
+                    "allow",
+                    "ask",
+                    "deny"
+                  ]
+                },
+                "agent": {
+                  "type": "string",
+                  "description": "Only for this agent."
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "tools": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "mode": {
+      "type": "object",
+      "description": "Agents by id.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "When to use it."
+          },
+          "model": {
+            "type": "string",
+            "description": "provider/model id."
+          },
+          "variant": {
+            "type": "string",
+            "description": "Effort."
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Its instructions."
+          },
+          "steps": {
+            "type": "integer"
+          },
+          "disable": {
+            "type": "boolean"
+          },
+          "permission": {
+            "description": "Rules for this agent.",
+            "type": [
+              "string",
+              "object",
+              "array"
+            ]
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One permission rule.",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "description": "What it covers, for example shell, edit, read, webfetch, mcp.use, or * for all."
+                },
+                "resource": {
+                  "type": "string",
+                  "description": "A pattern for what the action touches, or * for anything."
+                },
+                "effect": {
+                  "enum": [
+                    "allow",
+                    "ask",
+                    "deny"
+                  ]
+                },
+                "agent": {
+                  "type": "string",
+                  "description": "Only for this agent."
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "tools": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "modes": {
+      "type": "object",
+      "description": "Agents by id.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "When to use it."
+          },
+          "model": {
+            "type": "string",
+            "description": "provider/model id."
+          },
+          "variant": {
+            "type": "string",
+            "description": "Effort."
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Its instructions."
+          },
+          "steps": {
+            "type": "integer"
+          },
+          "disable": {
+            "type": "boolean"
+          },
+          "permission": {
+            "description": "Rules for this agent.",
+            "type": [
+              "string",
+              "object",
+              "array"
+            ]
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One permission rule.",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "description": "What it covers, for example shell, edit, read, webfetch, mcp.use, or * for all."
+                },
+                "resource": {
+                  "type": "string",
+                  "description": "A pattern for what the action touches, or * for anything."
+                },
+                "effect": {
+                  "enum": [
+                    "allow",
+                    "ask",
+                    "deny"
+                  ]
+                },
+                "agent": {
+                  "type": "string",
+                  "description": "Only for this agent."
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "tools": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "command": {
+      "type": "object",
+      "description": "Commands by name (run with /name).",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "What it does."
+          },
+          "template": {
+            "type": "string",
+            "description": "The prompt; $ARGUMENTS stands for what you type after the name."
+          },
+          "agent": {
+            "type": "string",
+            "description": "Run with this agent."
+          },
+          "model": {
+            "type": "string",
+            "description": "provider/model id."
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "commands": {
+      "type": "object",
+      "description": "Commands by name (run with /name).",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "What it does."
+          },
+          "template": {
+            "type": "string",
+            "description": "The prompt; $ARGUMENTS stands for what you type after the name."
+          },
+          "agent": {
+            "type": "string",
+            "description": "Run with this agent."
+          },
+          "model": {
+            "type": "string",
+            "description": "provider/model id."
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "references": {
+      "type": "object",
+      "description": "Repositories or folders the agent may read, by name.",
+      "additionalProperties": true
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "providers": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "provider": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "enabled_providers": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Only these providers."
+    },
+    "disabled_providers": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Never these providers."
+    },
+    "experimental": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "tool_output": {
+      "type": [
+        "object",
+        "boolean"
+      ],
+      "additionalProperties": true
+    },
+    "snapshot": {
+      "type": "boolean"
+    },
+    "plugin": {
+      "type": "array"
+    }
+  }
+}

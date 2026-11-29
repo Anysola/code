@@ -3,7 +3,9 @@ import { Icon, Mark, Menu, MenuItem, Sep } from "./Icon"
 import { Composer } from "./Composer"
 import { FormCard, PermissionCard, QuestionCard } from "./Cards"
 import { Messages, useStick } from "./Messages"
-import { cancelSignIn, dismissNotice, newSession, openSession, signIn, signOut, useStore } from "./store"
+import { AccountPage } from "./Account"
+import { TrustCards } from "./Trust"
+import { cancelSignIn, dismissNotice, newSession, openSession, showAccount, signIn, signOut, useStore } from "./store"
 import { ago } from "./util"
 
 const Dots = () => (
@@ -18,6 +20,7 @@ export function App() {
   const host = useStore((s) => s.host)
   const auth = useStore((s) => s.auth)
   const folder = useStore((s) => s.folder)
+  const page = useStore((s) => s.page)
   if (host === "crashed") return <HostDown />
   if (host === "starting" || auth === "loading") return <Center><Dots /></Center>
   if (auth === "out") return <SignIn />
@@ -29,7 +32,7 @@ export function App() {
         <button className="primary" onClick={() => command("openFolder")}>Open Folder</button>
       </Center>
     )
-  return <Chat />
+  return page === "account" ? <AccountPage /> : <Chat />
 }
 
 const Center = ({ children }: { children: React.ReactNode }) => <div className="center">{children}</div>
@@ -128,6 +131,7 @@ function Chat() {
           </div>
         )}
         {empty && asks.map((a) => (a.type === "form" ? <FormCard key={a.formId} f={a} /> : null))}
+        <TrustCards />
       </div>
       {account?.expired && (
         <div className="line problem banner"><Icon name="warning" /> Your sign-in expired. <button className="link" onClick={() => void signOut()}>Sign in again</button></div>
@@ -165,7 +169,11 @@ function TopBar() {
       <Menu title="More" align="right" trigger={<Icon name="ellipsis" />}>
         {(close) => (
           <>
-            <MenuItem icon="settings-gear" hint="Settings, usage, MCP servers, hooks, trust and Review, in the full window" onClick={() => (close(), command("openFull"))}>Settings and full view</MenuItem>
+            <MenuItem icon="account" hint="Plan, limits, Code packs, saved resets and devices" onClick={() => (close(), showAccount())}>Account and Usage</MenuItem>
+            <MenuItem icon="settings-gear" hint="The Anysola Code settings of VS Code" onClick={() => (close(), command("openSettings"))}>Settings</MenuItem>
+            <MenuItem icon="json" hint="The agent's config file: permissions, MCP servers, hooks, models" onClick={() => (close(), command("openConfig"))}>Open Config</MenuItem>
+            <MenuItem icon="book" hint="What the agent is told in every folder" onClick={() => (close(), command("openInstructions"))}>Open Personal Instructions</MenuItem>
+            <MenuItem icon="shield" hint="Forget the answers Always allow saved for this folder" onClick={() => (close(), command("managePermissions"))}>Manage Saved Permissions</MenuItem>
             <MenuItem icon="link-external" onClick={() => (close(), command("openTab"))}>Open in New Tab</MenuItem>
             <Sep />
             <MenuItem icon="sign-out" onClick={() => (close(), void signOut())}>Sign out</MenuItem>

@@ -14,14 +14,15 @@ import type {
   Palette,
   PendingRequest,
   PermissionReply,
-  Prefs,
   Queued,
   SendRequest,
   SessionRow,
+  TrustItem,
+  TrustKind,
   View,
 } from "../../../desktop/src/bridge"
 import { samePath } from "../../extension/src/paths.ts"
-import { hello, invoke, onContext, onCore, onHostState, onMention, onNav, openUrl, saveState, savedState, type EditorContext, type HostState } from "./host"
+import { hello, invoke, onContext, onCore, onHostState, onMention, onNav, onSessions, onSettings, openUrl, saveState, savedState, type EditorContext, type HostState, type Settings } from "./host"
 
 export type PickedMode = Mode | "plan"
 
@@ -75,6 +76,12 @@ export type State = {
   draft: { text: string; n: number }
   notice: string | null
   palette: Palette | null
+  /** The VS Code settings of `anysola.*`. */
+  settings: Settings
+  /** The chat, or the account and usage page. */
+  page: "chat" | "account"
+  /** What the folder's project files want to run, with the user's answer for each. */
+  trust: TrustItem[]
 }
 
 const ROOT = document.documentElement
@@ -100,6 +107,9 @@ let state: State = {
   draft: { text: "", n: 0 },
   notice: null,
   palette: null,
+  settings: { defaultMode: "edits", defaultModel: "", attachEditorContext: true },
+  page: "chat",
+  trust: [],
 }
 
 const subs = new Set<() => void>()
@@ -126,9 +136,26 @@ function setChat(patch: Partial<Chat> | ((c: Chat) => Partial<Chat>), sessionId?
   })
 }
 
+/** The message being typed: kept with the page's state, because a hidden page is not kept alive and loads again. */
+let typed = ""
+export const rememberText = (text: string) => {
+  typed = text
+  persist()
+}
+export const restoredText = () => savedState<Saved>().draft ?? ""
+
 function persist() {
   const s = state
-  saveState({ folder: s.folder, sessionId: s.chat?.sessionId ?? null, mode: s.mode })
+  const fresh = s.chat?.sessionId == null
+  saveState({
+    folder: s.folder,
+    sessionId: s.chat?.sessionId ?? null,
+    mode: s.mode,
+    draft: typed,
+    // A model picked before the first message (the session does not exist yet to hold it).
+    model: fresh ? (s.info?.modelId ?? null) : null,
+    variant: fresh ? (s.info?.variant ?? null) : null,
+  })
 }
 
 const emptyChat = (directory: string): Chat => ({
@@ -166,7 +193,18 @@ export function start() {
   onCore(onEvent)
   onContext((editor) => set({ editor }))
   onMention((text) => set((s) => ({ draft: { text: s.draft.text + (s.draft.text && !/\s$/.test(s.draft.text) ? " " : "") + text, n: s.draft.n + 1 } })))
+  onSettings(applySettings)
+  onSessions((removed) => {
+    void loadSessions().then((rows) => {
+      const chat = state.chat
+      if (!chat) return
+      if (removed === "all" || (chat.sessionId && removed?.includes(chat.sessionId))) return void newSession()
+      const row = rows.find((r) => r.id === chat.sessionId)
+      if (row && row.title !== chat.title) setChat({ title: row.title }, chat.sessionId)
+    })
+  })
   onNav((m) => {
+    if (m.t === "account") return void showAccount()
     if (m.t === "newSession") return void newSession()
     void (async () => {
       let row = state.sessions.find((r) => r.id === m.sessionId)
@@ -189,7 +227,7 @@ async function boot() {
   }
 }
 
-type Saved = { folder: string | null; sessionId: string | null; mode: PickedMode }
+type Saved = { folder: string | null; sessionId: string | null; mode: PickedMode; draft: string; model: string | null; variant: string | null }
 
 async function load() {
   const folder = state.folder
@@ -197,14 +235,72 @@ async function load() {
   const saved = savedState<Saved>()
   void loadAccount()
   void loadPalette()
-  const prefs = await invoke<Prefs>("prefs_get").catch(() => null)
-  const start = prefs?.general.startMode
-  set({ mode: start && start !== "last" ? start : saved.mode ?? "edits" })
+  void loadTrust()
+  set({ mode: saved.mode ?? state.settings.defaultMode })
+  typed = saved.draft ?? ""
   const rows = await loadSessions()
-  const again = !fresh && saved.folder === folder && saved.sessionId ? rows.find((r) => r.id === saved.sessionId) : undefined
+  const same = !fresh && saved.folder === folder
+  const again = same && saved.sessionId ? rows.find((r) => r.id === saved.sessionId) : undefined
   fresh = false
   if (again) await openSession(again)
-  else await newSession()
+  // A page that was hidden before its first message was sent: the mode and the model picked come back.
+  else await newSession(same && !saved.sessionId ? saved : undefined)
+}
+
+/** The model a new session starts with from the setting: an id or a name, as the account lists them. */
+function modelFor(info: Info, wanted: string): string | null {
+  const w = wanted.trim().toLowerCase()
+  if (!w) return null
+  return info.models.find((m) => m.id.toLowerCase() === w || m.name.toLowerCase() === w || m.id.toLowerCase().endsWith(`/${w}`))?.id ?? null
+}
+
+/** A change of the VS Code settings: new sessions use it, and so does an empty one that is waiting. */
+function applySettings(next: Settings) {
+  const before = state.settings
+  set({ settings: next })
+  const chat = state.chat
+  if (!chat || chat.sessionId !== null || chat.items.length > 0) return
+  if (next.defaultMode !== before.defaultMode) void pickMode(next.defaultMode)
+  if (next.defaultModel !== before.defaultModel && state.info) {
+    const id = modelFor(state.info, next.defaultModel)
+    if (id) void pickModel(id)
+  }
+}
+
+export async function loadTrust() {
+  const directory = state.folder
+  if (!directory) return
+  try {
+    set({ trust: await invoke<TrustItem[]>("trust", { directory }) })
+  } catch {
+    // No card then: nothing is applied that was not allowed.
+  }
+}
+
+/** Records the user's answer for what one project file asks, as it is now; a file that changed meanwhile is shown again. */
+export async function answerTrust(items: TrustItem[], allow: boolean): Promise<string | null> {
+  const directory = state.folder
+  if (!directory) return null
+  try {
+    set({ trust: await invoke<TrustItem[]>("trust_answer", { directory, items: items.map(({ path, kind, digest }) => ({ path, kind, digest })), allow }) })
+    // What it runs or reads comes with the answer: the commands, the servers.
+    void loadPalette()
+    return null
+  } catch (e) {
+    void loadTrust()
+    return message(e)
+  }
+}
+
+export type { TrustKind }
+
+export function showAccount() {
+  set({ page: "account" })
+  void loadAccount()
+}
+export const showChat = () => {
+  set({ page: "chat" })
+  void loadAccount()
 }
 
 export async function loadSessions(): Promise<SessionRow[]> {
@@ -268,7 +364,7 @@ export async function cancelSignIn() {
 
 export async function signOut() {
   await invoke("logout").catch(() => undefined)
-  set({ auth: "out", chat: null, sessions: [], asks: [], account: null })
+  set({ auth: "out", chat: null, sessions: [], asks: [], account: null, trust: [], page: "chat" })
 }
 
 // ---------------------------------------------------------------------------
@@ -306,16 +402,27 @@ export async function openSession(row: SessionRow) {
   }
 }
 
-export async function newSession() {
+export async function newSession(restore?: Partial<Pick<Saved, "mode" | "model" | "variant">>) {
   // The folder as the host already knows it from this folder's sessions (its spelling of a drive letter or slashes), else as VS Code gave it.
   const directory = state.sessions[0]?.directory ?? state.folder
   if (!directory) return
   // The session itself is made by the first message.
-  set({ chat: emptyChat(directory), asks: [], sentEditor: null })
+  const mode = restore?.mode ?? state.settings.defaultMode
+  void loadAccount()
+  set({ chat: emptyChat(directory), asks: [], sentEditor: null, mode, page: "chat" })
   persist()
   try {
-    const info = await invoke<Info>("folder_info", { directory })
+    let info = await invoke<Info>("folder_info", { directory })
+    // The model: the one picked before (a page loaded again), else the setting, else the account's default.
+    const id = (restore?.model && info.models.some((m) => m.id === restore.model) ? restore.model : null) ?? modelFor(info, state.settings.defaultModel)
+    if (id) {
+      const model = info.models.find((m) => m.id === id)!
+      const variant = restore?.model === id && restore.variant && model.efforts.includes(restore.variant) ? restore.variant : null
+      info = { ...info, modelId: id, model: model.name, variant }
+    }
+    if (mode === "plan") info = { ...info, agent: "plan" }
     if (state.chat?.sessionId === null) set({ info })
+    persist()
   } catch (e) {
     set({ notice: message(e) })
   }
@@ -520,7 +627,10 @@ export async function pickModel(id: string, effort?: string | null) {
   if (!model) return
   // An effort of its own, else the one in use when the new model has it.
   const variant = effort !== undefined ? effort : info.variant && model.efforts.includes(info.variant) ? info.variant : null
-  if (!chat.sessionId) return set({ info: { ...info, modelId: id, model: model.name, variant } })
+  if (!chat.sessionId) {
+    set({ info: { ...info, modelId: id, model: model.name, variant } })
+    return persist()
+  }
   try {
     const next = await invoke<Info>("select_model", { directory: chat.directory, sessionId: chat.sessionId, model: id, variant })
     set({ info: next })
@@ -564,6 +674,7 @@ export async function replyForm(f: Extract<PendingRequest, { type: "form" }>, an
   }
 }
 
+export const setAccount = (account: Account) => set({ account })
 export const dismissNotice = () => set({ notice: null })
 export const addEditor = () => set((s) => ({ optIn: editorKey(s.editor) }))
 export const dismissEditor = () => set((s) => ({ dismissed: editorKey(s.editor) }))
@@ -597,6 +708,10 @@ function onEvent(e: CoreEvent) {
       return
     case "notice":
       set({ notice: e.message })
+      return
+    case "trust":
+    case "hooks":
+      if (state.folder && sameFolder(state.folder, e.directory)) void loadTrust()
       return
   }
   if (!("sessionId" in e) || !chat) return

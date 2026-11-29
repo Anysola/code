@@ -11,8 +11,17 @@ branch.
   title button and the status bar), in VS Code's own theme and fonts. The open file and selection go along as
   context (`Alt+K` adds a selection), `@` adds files and `/` runs commands, and the model, effort and mode sit
   under the message box. The agent edits the folder in place, so the editors show its changes; an edit that asks
-  first opens in VS Code's diff with Accept and Reject. Settings, usage, MCP servers, hooks and Review are in
-  "Settings and full view". The extension keeps its own data in `~/.anysola-vscode`: sign in once; your personal
+  first opens in VS Code's diff with Accept and Reject. The extension is VS Code's own UI except the chat panel:
+  the settings (default mode, default model, editor context, a notification when a session finishes) are in VS
+  Code's Settings; "Open Config" and "Open Personal Instructions" open the agent's files, and the config has a JSON
+  schema (completion, hover) for permissions, MCP, hooks, models, agents, instructions, formatters, LSP and the
+  sandbox; the activity bar has a second view, "MCP Servers", with Enable, Disable, Retry, Sign in and Sign out;
+  "Account and Usage" in the chat shows the plan, the 5-hour and weekly limits, Code packs, saved resets and
+  devices (a free account sees only its packs); "Manage Saved Permissions" forgets saved answers; a project's
+  hooks, MCP servers, formatters and rules wait in a card in the chat until you allow them; sessions can be
+  renamed and deleted from the Sessions view, and "Delete All Sessions" clears them. Review is not in the
+  extension: the agent edits in place, so Source Control shows the changes. Nothing starts at activation: the
+  agent starts when the chat or a view is first shown, and a hidden chat is not kept in memory. The extension keeps its own data in `~/.anysola-vscode`: sign in once; your personal
   config, instructions, agents, commands and skills are copied from the desktop app on the first start. It does
   not run in Restricted Mode. Install it from the VS Code Marketplace or Open VSX ("Anysola Code"), or from this
   release's `.vsix` (Windows x64, Linux x64 and arm64).

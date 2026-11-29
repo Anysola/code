@@ -83,8 +83,7 @@
 ## Webview <-> extension (postMessage), mirrors the above
 - webview -> ext: `{t: "invoke", id, cmd, args}`; ext -> webview: `{t: "result", id, ok}` / `{t: "result", id, err}`.
 - ext -> webview: `{t: "event", event, payload}` (broadcast to every open Anysola webview).
-- webview -> ext (JS-side plugins): `{t: "dialog.open", id, options}`, `{t: "opener.url", id, url}` answered with
-  `{t: "result", id, ok|err}`. Window controls (minimize/maximize/close) are no-ops.
+- webview -> ext: `{t: "opener.url", id, url}` answered with `{t: "result", id, ok|err}` (http, https and mailto only).
 - ext -> webview: `{t: "host", state: "starting" | "ready" | "crashed", message?}`.
 - Ids are per-webview; the extension maps them to host ids.
 
@@ -94,12 +93,17 @@
   (Updates come from the Marketplace; the bundled host matches the extension version.)
 
 ## The chat panel (`vscode/panel`) and the extension's own messages
-Two pages share this protocol: the desktop's window (`vscode/webview`, "Open Full View") and the chat panel (`vscode/panel`,
-a small React app on VS Code's theme variables: the `anysola.chat` view in the secondary side bar, and the same page in an
-editor tab). The panel speaks the same `invoke` / `result` / `event` / `host` messages and these on top (native page only,
-validated like the rest; anything else is dropped):
+The chat panel is the only webview (`vscode/panel`, a small React app on VS Code's theme variables: the `anysola.chat` view
+in the secondary side bar, and the same page in an editor tab). It is not kept alive while hidden (no
+`retainContextWhenHidden`): when shown again it loads, says `hello`, and reads its session, pending asks and project
+trust from the host; the draft, mode and unsent model come back from `getState`. The page speaks the same
+`invoke` / `result` / `event` / `host` messages and these on top (validated; anything else is dropped; `terminal_*`
+commands are refused):
 - webview -> ext: `{t:"hello"}` (as above; the extension then sends `context` and anything queued for the chat),
-  `{t:"cmd", name}` with `name` one of `openFull | openTab | showLog | restart | openFolder` (a fixed list of our own commands),
+  `{t:"cmd", name}` with `name` one of `openTab | showLog | restart | openFolder | openSettings | openConfig | openInstructions |
+  managePermissions | deleteAllSessions` (a fixed list of our own commands),
+  `{t:"confirm", id, message, action, detail?}` answered with `{t:"result", id, ok:true|false}`: a VS Code modal (the page has
+  no dialog of its own; used for "Use a reset", "Revoke" and the like),
   `{t:"openDiff", id, requestId, sessionId, rootId?, directory, files:[{file, patch, status}]}` answered with
   `{t:"result", id, ok:null}` or `{t:"result", id, err:"<why not>"}`: opens VS Code's native diff (file on disk against the
   patch's hunks applied to it; `directory` must lie in this window's workspace) with Accept / Reject in the editor title; they
@@ -107,4 +111,19 @@ validated like the rest; anything else is dropped):
   turn ends.
 - ext -> webview: `{t:"context", file, abs, selection:{start,end}|null}` (active editor, debounced; `file` relative to the
   folder; lines 1-based), `{t:"mention", text}` ("Add Selection to Chat", `Alt+K`), `{t:"openSession", sessionId}` and
-  `{t:"newSession"}` (the Sessions tree in the activity bar).
+  `{t:"newSession"}` (the Sessions tree in the activity bar), `{t:"account"}` (opens the Account and Usage page),
+  `{t:"settings", defaultMode, defaultModel, attachEditorContext}` (the `anysola.*` settings: at `hello` and on every change;
+  `defaultMode` and `defaultModel` are application-scoped, a repository's settings never set them) and
+  `{t:"sessions", removed?: string[] | "all"}` (a session was renamed or deleted from the tree: read the list again, leave a
+  removed one).
+
+## What VS Code shows itself (no webview)
+- Views in the activity bar container: `anysola.sessions` (rename / delete as item actions) and `anysola.mcp` (`mcp_list`,
+  refreshed on the host's `mcp`, `trust` and `hooks` events and when a config file is saved; Enable / Disable `mcp_enable`,
+  Retry `mcp_retry`, Sign in `mcp_sign_in` + `mcp_sign_in_wait` with a cancellable progress, Sign out `mcp_sign_out`).
+  Commands that take a tree row check it against the tree's own rows.
+- Files: "Open Config" / "Open Personal Instructions" open `~/.anysola-vscode/config.json` / `AGENTS.md` (made empty if missing, after
+  the host has made its folder); `schemas/config.schema.json` validates the config files (`additionalProperties: true`).
+- Quick picks and modals: "Manage Saved Permissions" (`permissions`, `permission_forget`, `permission_forget_all`), "Delete All
+  Sessions" (`delete_all_sessions`), the rename / delete of one session (`rename_session`, `delete_session`).
+- `anysola.notifyWhenDone`: a notification on the host's `done` event for a session of this folder while VS Code is not focused.

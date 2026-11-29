@@ -7,7 +7,6 @@
 import { useSyncExternalStore } from "react"
 
 import type { Bridge, Prefs } from "./bridge"
-import { inVsCode } from "./vscode"
 
 export const DEFAULT_PREFS: Prefs = {
   general: { defaultFolder: null, startMode: "last", checkUpdates: true, editor: null },
@@ -77,18 +76,7 @@ const systemCalm = typeof matchMedia === "function" ? matchMedia("(prefers-reduc
 export function resolvedTheme(theme: Prefs["appearance"]["theme"]): "dark" | "light" {
   if (!LIGHT_THEME || theme === "dark") return "dark"
   if (theme === "light") return "light"
-  const editor = vsCodeTheme()
-  if (editor) return editor
   return systemDark && !systemDark.matches ? "light" : "dark"
-}
-
-/** In VS Code "System" follows the editor's theme, which it marks on the page's body. */
-function vsCodeTheme(): "dark" | "light" | null {
-  const body = inVsCode && typeof document !== "undefined" ? document.body : null
-  if (!body) return null
-  if (body.classList.contains("vscode-light") || body.classList.contains("vscode-high-contrast-light")) return "light"
-  if (body.classList.contains("vscode-dark") || body.classList.contains("vscode-high-contrast")) return "dark"
-  return null
 }
 
 const ROOT_SIZE = { small: "15px", default: "16px", large: "17px" } as const
@@ -116,8 +104,6 @@ export function applyEarly() {
   applyAppearance()
   systemDark?.addEventListener("change", () => applyAppearance())
   systemCalm?.addEventListener("change", () => applyAppearance())
-  if (inVsCode && document.body)
-    new MutationObserver(() => applyAppearance()).observe(document.body, { attributes: true, attributeFilter: ["class"] })
 }
 
 function cacheAppearance() {

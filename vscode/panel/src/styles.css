@@ -200,3 +200,31 @@ button:disabled { cursor: default; opacity: 0.5; }
 .chip.held { background: transparent; color: var(--vscode-descriptionForeground); border: 1px dashed var(--vscode-widget-border, var(--vscode-input-border, currentColor)); }
 .chip-add { color: var(--vscode-textLink-foreground); padding: 0 2px; }
 .chip-add:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
+
+/* usage hint is a button now */
+button.usage { width: 100%; text-align: left; }
+button.usage:hover { text-decoration: underline; }
+
+/* account and usage page */
+.page { padding: 10px 12px 16px; display: flex; flex-direction: column; gap: 16px; }
+.agroup { display: flex; flex-direction: column; gap: 6px; }
+.agroup h2 { margin: 0; font-size: 0.85em; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--vscode-descriptionForeground); }
+.agroup p { margin: 0; }
+.arow { display: flex; align-items: center; gap: 10px; min-height: 26px; padding: 2px 0; }
+.arow-text { flex: 1; min-width: 0; }
+.trunc2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meter-side { display: flex; align-items: center; gap: 8px; flex: none; }
+.meter { width: 96px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--vscode-foreground) 20%, transparent); position: relative; overflow: hidden; flex: none; }
+.meter .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--vscode-progressBar-background, var(--vscode-button-background)); }
+.meter .fill.warn { background: var(--vscode-editorWarning-foreground, var(--vscode-progressBar-background)); }
+.pct { width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.tag-ci { margin-left: 6px; padding: 0 5px; border-radius: 3px; font-size: 0.85em; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+
+/* a project's request */
+.trustbox { display: flex; flex-direction: column; gap: 6px; padding: 6px 10px 12px; }
+.card.trust { border-color: var(--vscode-editorWarning-foreground, var(--vscode-focusBorder)); }
+.trust-file { padding: 2px 0; color: var(--vscode-descriptionForeground); }
+.trust-kind { display: flex; flex-direction: column; gap: 4px; }
+.trust-heading { font-size: 0.85em; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--vscode-descriptionForeground); }
+.trust-entry { display: flex; flex-direction: column; gap: 2px; }
+.trust-entry .cmd { margin: 0; }

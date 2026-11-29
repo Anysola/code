@@ -12,6 +12,9 @@ declare function acquireVsCodeApi(): VsCodeApi
 const api = acquireVsCodeApi()
 
 export type HostState = "starting" | "ready" | "crashed"
+export type Nav = { t: "openSession"; sessionId: string } | { t: "newSession" } | { t: "account" }
+/** The VS Code settings of `anysola.*`, as the extension reads them. */
+export type Settings = { defaultMode: "ask" | "edits" | "auto" | "plan"; defaultModel: string; attachEditorContext: boolean }
 export type EditorContext = { file: string | null; abs: string | null; selection: { start: number; end: number } | null; auto: boolean }
 
 type Pending = { resolve: (value: unknown) => void; reject: (reason: unknown) => void }
@@ -23,11 +26,13 @@ const listeners = {
   host: new Set<(state: HostState, message?: string) => void>(),
   context: new Set<(c: EditorContext) => void>(),
   mention: new Set<(text: string) => void>(),
-  nav: new Set<(m: { t: "openSession"; sessionId: string } | { t: "newSession" }) => void>(),
+  nav: new Set<(m: Nav) => void>(),
+  settings: new Set<(s: Settings) => void>(),
+  sessions: new Set<(removed: string[] | "all" | null) => void>(),
 }
 
 window.addEventListener("message", (e: MessageEvent) => {
-  // Only the extension's own page speaks here (the same origin check as the full view's shim).
+  // Only the extension's own page speaks here .
   if (e.origin !== window.origin || e.source === null) return
   const m = e.data as Record<string, unknown> | null
   if (!m || typeof m !== "object") return
@@ -55,6 +60,22 @@ window.addEventListener("message", (e: MessageEvent) => {
     case "newSession":
       for (const cb of [...listeners.nav]) cb({ t: "newSession" })
       return
+    case "account":
+      for (const cb of [...listeners.nav]) cb({ t: "account" })
+      return
+    case "settings": {
+      const mode = m.defaultMode
+      for (const cb of [...listeners.settings])
+        cb({
+          defaultMode: mode === "ask" || mode === "auto" || mode === "plan" ? mode : "edits",
+          defaultModel: typeof m.defaultModel === "string" ? m.defaultModel : "",
+          attachEditorContext: m.attachEditorContext !== false,
+        })
+      return
+    }
+    case "sessions":
+      for (const cb of [...listeners.sessions]) cb(m.removed === "all" ? "all" : Array.isArray(m.removed) ? m.removed.filter((x): x is string => typeof x === "string") : null)
+      return
     case "mention":
       if (typeof m.text === "string") for (const cb of [...listeners.mention]) cb(m.text)
       return
@@ -76,7 +97,10 @@ export function invoke<T = unknown>(cmd: string, args?: Record<string, unknown>)
 
 export const openUrl = (url: string) => request("opener.url", { url }) as Promise<null>
 export const openDiff = (ask: Record<string, unknown>) => request("openDiff", ask) as Promise<null>
-export const command = (name: "openFull" | "openTab" | "showLog" | "restart" | "openFolder") => api.postMessage({ t: "cmd", name })
+export type PageCommand = "openTab" | "showLog" | "restart" | "openFolder" | "openSettings" | "openConfig" | "openInstructions" | "managePermissions" | "deleteAllSessions"
+export const command = (name: PageCommand) => api.postMessage({ t: "cmd", name })
+/** A question in VS Code's own modal; true only when the user chose the action. */
+export const confirm = (message: string, action: string, detail?: string) => request("confirm", { message, action, ...(detail ? { detail } : {}) }) as Promise<boolean>
 
 const subscribe = <T,>(set: Set<T>, cb: T) => {
   set.add(cb)
@@ -85,7 +109,9 @@ const subscribe = <T,>(set: Set<T>, cb: T) => {
 export const onCore = (cb: (e: CoreEvent) => void) => subscribe(listeners.core, cb)
 export const onHostState = (cb: (state: HostState, message?: string) => void) => subscribe(listeners.host, cb)
 export const onContext = (cb: (c: EditorContext) => void) => subscribe(listeners.context, cb)
-export const onNav = (cb: (m: { t: "openSession"; sessionId: string } | { t: "newSession" }) => void) => subscribe(listeners.nav, cb)
+export const onNav = (cb: (m: Nav) => void) => subscribe(listeners.nav, cb)
+export const onSettings = (cb: (s: Settings) => void) => subscribe(listeners.settings, cb)
+export const onSessions = (cb: (removed: string[] | "all" | null) => void) => subscribe(listeners.sessions, cb)
 export const onMention = (cb: (text: string) => void) => subscribe(listeners.mention, cb)
 
 /** What this page keeps across a reload of the window (the last session of its folder, the mode, the model). */

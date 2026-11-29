@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import * as path from "node:path"
 
@@ -10,15 +10,14 @@ import { webviewHtml } from "./html.ts"
 import { DiffView, type DiffAsk } from "./diffview.ts"
 import type { PatchFile } from "./patch.ts"
 import { inside, isSensitive, samePath } from "./paths.ts"
+import { McpTree } from "./mcp.ts"
 
-// Two pages share the host: the chat panel written for VS Code (vscode/panel: the `anysola.chat` view
-// in the secondary side bar, and the same page in an editor tab) and the desktop's whole window
-// (vscode/webview: "Open Full View", for settings, usage, MCP, hooks, trust and Review).
+// The only webview is the chat panel (vscode/panel): the `anysola.chat` view in the secondary side bar, and the
+// same page in an editor tab. Everything else (settings, config, MCP servers, saved permissions, data) is VS Code's own UI.
+// Nothing starts at activation: the host starts when the chat or a tree view is first shown, or a command needs it.
 const CHAT_VIEW = "anysola.chat"
 const TAB_TYPE = "anysola.tab"
-const FULL_TYPE = "anysola.full"
 type State = "starting" | "ready" | "crashed"
-type Kind = "full" | "native"
 type Holder = vscode.WebviewPanel | vscode.WebviewView
 
 let out: vscode.OutputChannel
@@ -26,15 +25,16 @@ let host: Host | null = null
 let state: State = "starting"
 let stateMessage: string | undefined
 let context: vscode.ExtensionContext
-/** Every open page: the view, the tabs, the full view. */
-const surfaces = new Map<Holder, Kind>()
-/** Native pages that said hello (can take `context` and `mention`). */
+/** Every open page: the view and the tabs. */
+const surfaces = new Set<Holder>()
+/** Pages that said hello and are showing (can take `context` and `mention`); a hidden page is gone and says hello again. */
 const listening = new Set<Holder>()
 /** Messages for the chat page that was not loaded yet: it takes them with its hello. */
 const toChatLater: unknown[] = []
 let sessionsTree: SessionsTree
+let mcpTree: McpTree
 const activatedAt = Date.now()
-/** The native page the user touched last: where "Add Selection" and the sessions tree send. */
+/** The page the user touched last: where "Add Selection" and the sessions tree send. */
 let lastNative: Holder | null = null
 let diffs: DiffView
 const gate = new RestartGate(60_000)
@@ -59,50 +59,63 @@ export function activate(ctx: vscode.ExtensionContext): void {
   diffs.register(ctx)
   trackEditor(ctx)
   sessionsTree = new SessionsTree()
+  mcpTree = new McpTree({
+    invoke: async (cmd, args) => (await ready()).invoke(cmd, args),
+    folder: workspaceFolder,
+    ensure: startHost,
+    confirm,
+  })
   const treeView = vscode.window.createTreeView("anysola.sessions", { treeDataProvider: sessionsTree })
   ctx.subscriptions.push(
     treeView,
     sessionsTree,
+    mcpTree,
+    vscode.window.createTreeView("anysola.mcp", { treeDataProvider: mcpTree }),
     // The activity bar icon opens the chat in the secondary side bar, as a click on a session does.
     // Not at startup, when VS Code only restores a side bar that was open.
     treeView.onDidChangeVisibility((e) => {
       if (e.visible && Date.now() - activatedAt > 5000) void vscode.commands.executeCommand(`${CHAT_VIEW}.focus`)
+    }),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("anysola")) toNative(settingsMessage())
+    }),
+    // A saved config file is read by the agent at its next step; the servers view reads it now.
+    vscode.workspace.onDidSaveTextDocument((doc) => {
+      if (isAgentConfig(doc.uri.fsPath)) configSaved()
     })
   )
 
-  // None of these takes an argument: another extension can run any registered command, so none
-  // may carry an invoke or a prompt in.
+  // Commands that take an argument take one of our own tree rows and check it: another extension can run any
+  // registered command, so none may carry an invoke or a prompt in.
   ctx.subscriptions.push(
-    vscode.window.registerWebviewViewProvider(
-      CHAT_VIEW,
-      { resolveWebviewView: (view) => setup(view, "native") },
-      { webviewOptions: { retainContextWhenHidden: true } }
-    ),
+    vscode.window.registerWebviewViewProvider(CHAT_VIEW, { resolveWebviewView: (view) => setup(view) }),
     vscode.commands.registerCommand("anysola.open", () => void vscode.commands.executeCommand(`${CHAT_VIEW}.focus`)),
-    vscode.commands.registerCommand("anysola.openNewWindow", () => createPanel("native")),
-    vscode.commands.registerCommand("anysola.openFull", () => {
-      const existing = [...surfaces].find(([h, k]) => k === "full" && "reveal" in h)?.[0] as vscode.WebviewPanel | undefined
-      if (existing) existing.reveal(existing.viewColumn ?? vscode.ViewColumn.Active)
-      else createPanel("full")
-    }),
+    vscode.commands.registerCommand("anysola.openNewWindow", () => createPanel()),
     vscode.commands.registerCommand("anysola.addSelection", () => void addSelection()),
     vscode.commands.registerCommand("anysola.newSession", () => void sendToChat({ t: "newSession" })),
-    // The argument is only ever a row of our own tree: anything else is not a session of this folder.
+    vscode.commands.registerCommand("anysola.account", () => void sendToChat({ t: "account" })),
     vscode.commands.registerCommand("anysola.openSession", (id: unknown) => {
       if (typeof id === "string" && sessionsTree.has(id)) void sendToChat({ t: "openSession", sessionId: id })
     }),
+    vscode.commands.registerCommand("anysola.renameSession", (row: unknown) => void renameSession(row)),
+    vscode.commands.registerCommand("anysola.deleteSession", (row: unknown) => void deleteSession(row)),
+    vscode.commands.registerCommand("anysola.deleteAllSessions", () => void deleteAllSessions()),
+    vscode.commands.registerCommand("anysola.managePermissions", () => void managePermissions()),
+    vscode.commands.registerCommand("anysola.openSettings", () => void vscode.commands.executeCommand("workbench.action.openSettings", "@ext:anysola.anysola-code")),
+    vscode.commands.registerCommand("anysola.openConfig", () => void openDataFile("config.json", "{}\n")),
+    vscode.commands.registerCommand("anysola.openInstructions", () => void openDataFile("AGENTS.md", "")),
+    vscode.commands.registerCommand("anysola.mcp.add", () => void openDataFile("config.json", "{}\n")),
+    vscode.commands.registerCommand("anysola.mcp.refresh", () => mcpTree.refresh()),
+    vscode.commands.registerCommand("anysola.mcp.enable", (row: unknown) => void mcpTree.enable(row, true)),
+    vscode.commands.registerCommand("anysola.mcp.disable", (row: unknown) => void mcpTree.enable(row, false)),
+    vscode.commands.registerCommand("anysola.mcp.retry", (row: unknown) => void mcpTree.retry(row)),
+    vscode.commands.registerCommand("anysola.mcp.signIn", (row: unknown) => void mcpTree.signIn(row)),
+    vscode.commands.registerCommand("anysola.mcp.signOut", (row: unknown) => void mcpTree.signOut(row)),
     vscode.commands.registerCommand("anysola.restartHost", () => void restart("reconnect asked for")),
-    // The full view opens its own palette on Ctrl+K; VS Code would also start a Ctrl+K chord and swallow the next key.
-    vscode.commands.registerCommand("anysola.swallowKey", () => {}),
     vscode.commands.registerCommand("anysola.showLog", () => out.show(true)),
     vscode.window.registerWebviewPanelSerializer(TAB_TYPE, {
       async deserializeWebviewPanel(panel) {
-        setup(panel, "native")
-      },
-    }),
-    vscode.window.registerWebviewPanelSerializer(FULL_TYPE, {
-      async deserializeWebviewPanel(panel) {
-        setup(panel, "full")
+        setup(panel)
       },
     })
   )
@@ -165,6 +178,7 @@ function startHost(): void {
       broadcast({ t: "event", event, payload })
       diffs.onEvent(event, payload)
       sessionsTree.onEvent(payload)
+      onCore(payload)
     },
     onRequest: (request) => answer(request),
     onLog: (text) => out.append(text.endsWith("\n") ? text : text + "\n"),
@@ -185,6 +199,7 @@ function startHost(): void {
       out.appendLine(`Agent ready (${mine.version ?? "unknown version"}).`)
       setState("ready")
       sessionsTree.refresh()
+      mcpTree.refresh()
     },
     () => {}
   )
@@ -216,113 +231,93 @@ function answer(request: HostRequest): Promise<HostAnswer> {
   return handleHostRequest(request)
 }
 
-function createPanel(kind: Kind): vscode.WebviewPanel {
+function createPanel(): vscode.WebviewPanel {
   const column = vscode.window.activeTextEditor?.viewColumn ?? vscode.ViewColumn.Active
-  const panel = vscode.window.createWebviewPanel(
-    kind === "native" ? TAB_TYPE : FULL_TYPE,
-    "Anysola Code",
-    { viewColumn: column, preserveFocus: false },
-    { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [rootOf(kind)] }
-  )
-  setup(panel, kind)
+  // Not kept alive while hidden: the page reads its session, its asks and its draft again when shown.
+  const panel = vscode.window.createWebviewPanel(TAB_TYPE, "Anysola Code", { viewColumn: column, preserveFocus: false }, { enableScripts: true, localResourceRoots: [root()] })
+  setup(panel)
   return panel
 }
 
-function rootOf(kind: Kind): vscode.Uri {
-  return vscode.Uri.joinPath(context.extensionUri, kind === "native" ? "panel" : "webview")
-}
+const root = () => vscode.Uri.joinPath(context.extensionUri, "panel")
 
-function page(holder: Holder, kind: Kind): string {
+function page(holder: Holder): string {
   try {
-    return webviewHtml(holder.webview, rootOf(kind), workspaceFolder(), kind === "native")
+    return webviewHtml(holder.webview, root(), workspaceFolder())
   } catch (e) {
     out.appendLine(`The window is missing from this install: ${(e as Error).message}`)
     return "<!doctype html><body>Anysola Code is missing its window files. Reinstall the extension.</body>"
   }
 }
 
-function setup(holder: Holder, kind: Kind): void {
-  holder.webview.options = { enableScripts: true, localResourceRoots: [rootOf(kind)] }
+function setup(holder: Holder): void {
+  holder.webview.options = { enableScripts: true, localResourceRoots: [root()] }
   if ("iconPath" in holder) holder.iconPath = vscode.Uri.joinPath(context.extensionUri, "icon.png")
-  holder.webview.html = page(holder, kind)
-  surfaces.set(holder, kind)
+  holder.webview.html = page(holder)
+  surfaces.add(holder)
   // Only messages from this page's own webview reach this handler.
   holder.webview.onDidReceiveMessage((m: unknown) => {
-    if (kind === "native") lastNative = holder
-    void onMessage(holder, kind, m)
+    lastNative = holder
+    void onMessage(holder, m)
   })
-  if ("onDidChangeViewState" in holder) holder.onDidChangeViewState((e) => e.webviewPanel.active && kind === "native" && (lastNative = holder))
+  if ("onDidChangeViewState" in holder) holder.onDidChangeViewState((e) => {
+    if (e.webviewPanel.active) lastNative = holder
+    if (!e.webviewPanel.visible) listening.delete(holder)
+  })
+  else holder.onDidChangeVisibility(() => {
+    // A hidden view's page is destroyed: it says hello again when shown.
+    if (!holder.visible) listening.delete(holder)
+  })
   holder.onDidDispose(() => {
     surfaces.delete(holder)
     listening.delete(holder)
     if (lastNative === holder) lastNative = null
-    void closeTerminals(holder)
   })
   startHost()
-}
-
-/**
- * The host is shared by every VS Code window, but each panel's embedded terminals are its own: the
- * window closes "all" terminals when it loads, which must not end another panel's.
- */
-const panelTerminals = new WeakMap<Holder, Set<string>>()
-
-function terminalsOf(panel: Holder): Set<string> {
-  let ids = panelTerminals.get(panel)
-  if (!ids) panelTerminals.set(panel, (ids = new Set()))
-  return ids
-}
-
-async function closeTerminals(panel: Holder): Promise<void> {
-  const ids = [...terminalsOf(panel)]
-  terminalsOf(panel).clear()
-  await Promise.all(ids.map((id) => host?.invoke("terminal_close", { id }).catch(() => undefined)))
-}
-
-/** Terminal calls kept to the panel's own terminals; `undefined`: forward as is. */
-async function terminalScope(
-  panel: Holder,
-  cmd: string,
-  args: Record<string, unknown>
-): Promise<{ ok: unknown } | { err: unknown } | undefined> {
-  if (cmd === "terminal_close_all") {
-    await closeTerminals(panel)
-    return { ok: null }
-  }
-  if (["terminal_write", "terminal_resize", "terminal_ack", "terminal_close"].includes(cmd)) {
-    if (typeof args.id !== "string" || !terminalsOf(panel).has(args.id)) return { err: "No such terminal." }
-    if (cmd === "terminal_close") terminalsOf(panel).delete(args.id)
-  }
-  return undefined
 }
 
 const isId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v)
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
 
-async function onMessage(panel: Holder, kind: Kind, m: unknown): Promise<void> {
+/** Our own commands the page may ask for by name: nothing else it names runs. */
+const PAGE_COMMANDS: Record<string, string> = {
+  openTab: "anysola.openNewWindow",
+  restart: "anysola.restartHost",
+  showLog: "anysola.showLog",
+  openFolder: "workbench.action.files.openFolder",
+  openSettings: "anysola.openSettings",
+  openConfig: "anysola.openConfig",
+  openInstructions: "anysola.openInstructions",
+  managePermissions: "anysola.managePermissions",
+  deleteAllSessions: "anysola.deleteAllSessions",
+}
+
+async function onMessage(panel: Holder, m: unknown): Promise<void> {
   if (!isObject(m) || typeof m.t !== "string") return
   const reply = (id: number, r: { ok: unknown } | { err: unknown }) => void panel.webview.postMessage({ t: "result", id, ...r })
   switch (m.t) {
-    case "reload":
-      // A new nonce makes the html differ, so VS Code rebuilds the page (the window reloads after a host restart).
-      panel.webview.html = page(panel, kind)
-      return
     case "hello":
       void panel.webview.postMessage({ t: "host", state, ...(stateMessage ? { message: stateMessage } : {}) })
-      if (kind === "native") {
-        listening.add(panel)
-        void panel.webview.postMessage(contextMessage())
-        for (const queued of toChatLater.splice(0)) void panel.webview.postMessage(queued)
-      }
+      listening.add(panel)
+      void panel.webview.postMessage(settingsMessage())
+      void panel.webview.postMessage(contextMessage())
+      for (const queued of toChatLater.splice(0)) void panel.webview.postMessage(queued)
       return
-    case "cmd": {
-      // A fixed list of our own commands, nothing the page can name.
-      const names: Record<string, string> = { openFull: "anysola.openFull", restart: "anysola.restartHost", openFolder: "workbench.action.files.openFolder", openTab: "anysola.openNewWindow", showLog: "anysola.showLog" }
-      if (kind === "native" && typeof m.name === "string" && Object.hasOwn(names, m.name)) void vscode.commands.executeCommand(names[m.name]!)
+    case "cmd":
+      if (typeof m.name === "string" && Object.hasOwn(PAGE_COMMANDS, m.name)) void vscode.commands.executeCommand(PAGE_COMMANDS[m.name]!)
+      return
+    case "confirm": {
+      // A native modal: the page cannot show a dialog of its own.
+      if (!isId(m.id)) return
+      const ask = (v: unknown, max: number) => (typeof v === "string" && v.length > 0 && v.length <= max ? v : null)
+      const message = ask(m.message, 300)
+      const action = ask(m.action, 40)
+      if (!message || !action) return reply(m.id, { err: "Bad request." })
+      reply(m.id, { ok: await confirm(message, action, ask(m.detail, 600) ?? undefined) })
       return
     }
     case "openDiff": {
-      if (kind !== "native" || !isId(m.id)) return
+      if (!isId(m.id)) return
       const ask = parseDiff(m)
       reply(m.id, ask ? (await diffs.open(ask).then((e) => (e ? { err: e } : { ok: null }))) : { err: "Bad request." })
       return
@@ -332,34 +327,39 @@ async function onMessage(panel: Holder, kind: Kind, m: unknown): Promise<void> {
       if (m.args !== undefined && m.args !== null && !isObject(m.args)) return reply(m.id, { err: "Bad arguments." })
       const id = m.id
       const args = (m.args ?? {}) as Record<string, unknown>
+      // The chat has no terminal: a page never opens a shell.
+      if (m.cmd.startsWith("terminal_")) return reply(id, { err: "Not available here." })
       try {
         const own = await intercept(m.cmd, args)
         if (own) return reply(id, own)
         if (!host) return reply(id, { err: "Anysola Code is not running." })
-        const scoped = await terminalScope(panel, m.cmd, args)
-        if (scoped) return reply(id, scoped)
-        const ok = await host.invoke(m.cmd, args)
-        if (m.cmd === "terminal_open" && isObject(ok) && typeof ok.id === "string") {
-          // A panel closed while its terminal was opening: the terminal goes too.
-          if (surfaces.has(panel)) terminalsOf(panel).add(ok.id)
-          else void host.invoke("terminal_close", { id: ok.id }).catch(() => undefined)
-        }
-        reply(id, { ok })
+        reply(id, { ok: await host.invoke(m.cmd, args) })
       } catch (e) {
         reply(id, { err: e instanceof InvokeError ? e.value : e instanceof Error ? e.message : String(e) })
       }
       return
     }
-    case "dialog.open":
     case "opener.url": {
       if (!isId(m.id)) return
-      const request: HostRequest =
-        m.t === "dialog.open"
-          ? { req: 0, kind: "dialog.open", args: isObject(m.options) ? m.options : {} }
-          : { req: 0, kind: "opener.url", args: { url: m.url } }
-      reply(m.id, await handleHostRequest(request))
+      reply(m.id, await handleHostRequest({ req: 0, kind: "opener.url", args: { url: m.url } }))
       return
     }
+  }
+}
+
+/** A modal question in VS Code's own dialog: true only for the action. */
+async function confirm(message: string, action: string, detail?: string): Promise<boolean> {
+  return (await vscode.window.showWarningMessage(message, { modal: true, ...(detail ? { detail } : {}) }, action)) === action
+}
+
+function settingsMessage(): unknown {
+  const c = vscode.workspace.getConfiguration("anysola")
+  const mode = c.get<string>("defaultMode")
+  return {
+    t: "settings",
+    defaultMode: mode === "ask" || mode === "auto" || mode === "plan" ? mode : "edits",
+    defaultModel: (c.get<string>("defaultModel") ?? "").trim().slice(0, 200),
+    attachEditorContext: c.get<boolean>("attachEditorContext") !== false,
   }
 }
 
@@ -385,6 +385,145 @@ function parseDiff(m: Record<string, unknown>): DiffAsk | null {
     rootId: str(m.rootId, 256) ? m.rootId : null,
     directory: m.directory,
     files,
+  }
+}
+
+// ---------------------------------------------------------------- the agent, as VS Code's own UI
+
+/** Starts the host if needed and waits until it answers. */
+async function ready(): Promise<Host> {
+  startHost()
+  const h = host
+  if (!h) throw new Error("Anysola Code is not running.")
+  await h.ready
+  if (host !== h) throw new Error("Anysola Code restarted. Try again.")
+  return h
+}
+
+const dataDir = () => path.join(homedir(), ".anysola-vscode")
+
+/** The agent's config file (this user's, or a project's own `anysola.json` / `.anysola/`): what a save changes. */
+function isAgentConfig(file: string): boolean {
+  if (samePath(file, path.join(dataDir(), "config.json"))) return true
+  const name = path.basename(file)
+  const folder = workspaceFolder()
+  return !!folder && inside(folder, file) && (name === "anysola.json" || name === "anysola.jsonc" || path.basename(path.dirname(file)) === ".anysola")
+}
+
+function configSaved(): void {
+  // The agent's watcher reads the file and sends an `mcp` event; this covers a save it has not announced yet.
+  mcpTree.refreshSoon()
+}
+
+/** What the agent reads, opened in the editor: made empty first when it does not exist (once the host has made its folder). */
+async function openDataFile(name: "config.json" | "AGENTS.md", initial: string): Promise<void> {
+  try {
+    await ready()
+    const file = path.join(dataDir(), name)
+    if (!existsSync(file)) {
+      mkdirSync(dataDir(), { recursive: true, mode: 0o700 })
+      // "wx": never over a file that appeared meanwhile.
+      try {
+        writeFileSync(file, initial, { flag: "wx", mode: 0o600 })
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e
+      }
+    }
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(file)), { preview: false })
+  } catch (e) {
+    void vscode.window.showErrorMessage(`Anysola Code: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+function onCore(payload: unknown): void {
+  if (!isObject(payload)) return
+  const folder = workspaceFolder()
+  const type = payload.type
+  if ((type === "mcp" || type === "trust" || type === "hooks") && folder && typeof payload.directory === "string" && samePath(payload.directory, folder)) mcpTree.refreshSoon()
+  // The editor shows what is on screen: only a window out of focus needs telling.
+  if (type === "done" && typeof payload.sessionId === "string" && !vscode.window.state.focused && sessionsTree.knows(payload.sessionId) && vscode.workspace.getConfiguration("anysola").get<boolean>("notifyWhenDone") === true) {
+    const id = payload.sessionId
+    const title = sessionsTree.titleOf(id)
+    void vscode.window.showInformationMessage(`Anysola Code finished${title ? `: ${title}` : "."}`, "Open").then((pick) => {
+      if (pick === "Open") void sendToChat({ t: "openSession", sessionId: id })
+    })
+  }
+}
+
+/** Tells the chat pages that sessions went away or changed: they read the list again and leave a removed one. */
+function sessionsChanged(removed?: string[] | "all"): void {
+  toNative({ t: "sessions", ...(removed ? { removed } : {}) })
+  sessionsTree.refresh()
+}
+
+async function renameSession(arg: unknown): Promise<void> {
+  const row = sessionsTree.row(arg)
+  if (!row) return
+  const title = await vscode.window.showInputBox({ title: "Rename Session", value: row.title, prompt: "A new name for this session", validateInput: (v) => (v.trim() ? undefined : "A name is needed.") })
+  if (title === undefined || !title.trim()) return
+  try {
+    await (await ready()).invoke("rename_session", { sessionId: row.id, title: title.trim() })
+    sessionsChanged()
+  } catch (e) {
+    void vscode.window.showErrorMessage(`Anysola Code: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+async function deleteSession(arg: unknown): Promise<void> {
+  const row = sessionsTree.row(arg)
+  if (!row) return
+  if (!(await confirm(`Delete "${row.title || "Untitled"}"?`, "Delete", "The conversation is removed from this computer. Changes it made to your files stay."))) return
+  try {
+    await (await ready()).invoke("delete_session", { directory: row.directory, sessionId: row.id })
+    sessionsChanged([row.id])
+  } catch (e) {
+    void vscode.window.showErrorMessage(`Anysola Code: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+async function deleteAllSessions(): Promise<void> {
+  if (!(await confirm("Delete all sessions?", "Delete All", "Every session of every folder is removed from this computer, not only this folder's. Sessions with a turn running are kept. Changes made to your files stay."))) return
+  try {
+    const r = await (await ready()).invoke("delete_all_sessions", {})
+    const o = isObject(r) ? r : {}
+    sessionsChanged("all")
+    const kept = typeof o.kept === "number" ? o.kept : 0
+    void vscode.window.showInformationMessage(`Deleted ${typeof o.deleted === "number" ? o.deleted : 0} sessions${kept ? `; ${kept} kept (a turn is running or being applied)` : ""}.`)
+  } catch (e) {
+    void vscode.window.showErrorMessage(`Anysola Code: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+/** The answers "Always allow" saved for this folder's project: pick the ones to forget. */
+async function managePermissions(): Promise<void> {
+  const folder = workspaceFolder()
+  if (!folder) return void vscode.window.showInformationMessage("Open a folder first.")
+  try {
+    const h = await ready()
+    const r = await h.invoke("permissions", { directory: folder })
+    const all = isObject(r) && Array.isArray(r.saved) ? r.saved : []
+    const mine = all.filter(
+      (p): p is { projectId: string; folder: string; action: string; resource: string } =>
+        isObject(p) && typeof p.projectId === "string" && typeof p.folder === "string" && typeof p.action === "string" && typeof p.resource === "string" && inside(p.folder, folder)
+    )
+    if (mine.length === 0) return void vscode.window.showInformationMessage("No saved permissions for this folder. \"Always allow\" on a request saves one here.")
+    type Item = vscode.QuickPickItem & { entry?: (typeof mine)[number]; all?: true }
+    const items: Item[] = [
+      { label: "$(trash) Forget all", description: `${mine.length} saved`, all: true },
+      { label: "", kind: vscode.QuickPickItemKind.Separator },
+      ...mine.map((p): Item => ({ label: p.resource, description: p.action, entry: p })),
+    ]
+    const picked = await vscode.window.showQuickPick(items, { canPickMany: true, title: "Saved permissions", placeHolder: "Select the ones to forget; the agent will ask again" })
+    if (!picked || picked.length === 0) return
+    if (picked.some((i) => i.all)) {
+      if (!(await confirm("Forget all saved permissions of this folder?", "Forget All", `${mine.length} saved answers go; the agent asks again for each.`))) return
+      for (const projectId of new Set(mine.map((p) => p.projectId))) await h.invoke("permission_forget_all", { projectId })
+      return void vscode.window.showInformationMessage("Forgot all saved permissions.")
+    }
+    for (const i of picked) if (i.entry) await h.invoke("permission_forget", { projectId: i.entry.projectId, action: i.entry.action, resource: i.entry.resource })
+    void vscode.window.showInformationMessage(`Forgot ${picked.length} saved permission${picked.length === 1 ? "" : "s"}.`)
+  } catch (e) {
+    void vscode.window.showErrorMessage(`Anysola Code: ${e instanceof Error ? e.message : String(e)}`)
   }
 }
 
@@ -458,26 +597,32 @@ async function addSelection(): Promise<void> {
   await sendToChat({ t: "mention", text: mention })
 }
 
-/** Brings the chat up (the page the user used last, else the side bar view) and hands it a message: to that page only. */
+/**
+ * Brings the chat up (the page the user used last, else the side bar view) and hands it a message. A page that
+ * is hidden is not loaded (its message would be lost): the message waits and goes with its hello.
+ */
 async function sendToChat(message: unknown): Promise<void> {
   const target = lastNative && listening.has(lastNative) ? lastNative : [...listening][0]
-  if (target) {
+  if (target?.visible) {
     if ("reveal" in target) target.reveal(undefined, false)
     else await vscode.commands.executeCommand(`${CHAT_VIEW}.focus`)
     void target.webview.postMessage(message)
     return
   }
-  // No page loaded yet: the view that is about to load takes it with its hello.
   toChatLater.push(message)
-  await vscode.commands.executeCommand(`${CHAT_VIEW}.focus`)
+  if (target && "reveal" in target) target.reveal(undefined, false)
+  else await vscode.commands.executeCommand(`${CHAT_VIEW}.focus`)
 }
 
 // ---------------------------------------------------------------- the sessions of this folder
 
-type Row = { id: string; title: string; updated: number }
+type Row = { id: string; title: string; updated: number; directory: string }
 
 class SessionsTree implements vscode.TreeDataProvider<Row>, vscode.Disposable {
   private rows: Row[] = []
+  /** Sessions of this folder this window has heard of (a new one is not in the list yet): id to title. */
+  private readonly known = new Map<string, string>()
+  private asked = false
   private readonly emitter = new vscode.EventEmitter<void>()
   readonly onDidChangeTreeData = this.emitter.event
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -486,22 +631,47 @@ class SessionsTree implements vscode.TreeDataProvider<Row>, vscode.Disposable {
     return this.rows.some((r) => r.id === id)
   }
 
+  row(arg: unknown): Row | undefined {
+    const id = isObject(arg) ? arg.id : undefined
+    return typeof id === "string" ? this.rows.find((r) => r.id === id) : undefined
+  }
+
+  titleOf(id: string): string | undefined {
+    return this.rows.find((r) => r.id === id)?.title || this.known.get(id)
+  }
+
+  knows(id: string): boolean {
+    return this.has(id) || this.known.has(id)
+  }
+
   getTreeItem(r: Row): vscode.TreeItem {
     const item = new vscode.TreeItem(r.title || "Untitled", vscode.TreeItemCollapsibleState.None)
     item.id = r.id
     item.description = ago(r.updated)
     item.iconPath = new vscode.ThemeIcon("comment")
+    item.contextValue = "session"
     item.tooltip = `${r.title || "Untitled"}\n${new Date(r.updated).toLocaleString()}`
     item.command = { command: "anysola.openSession", title: "Open Session", arguments: [r.id] }
     return item
   }
 
   getChildren(): Row[] {
+    if (!this.asked) {
+      // The first time the view is shown: the agent starts now, not at startup.
+      this.asked = true
+      startHost()
+      if (host?.alive) this.refresh()
+    }
     return this.rows
   }
 
   onEvent(payload: unknown): void {
     const type = isObject(payload) ? payload.type : undefined
+    const folder = workspaceFolder()
+    if (isObject(payload) && typeof payload.sessionId === "string") {
+      if (type === "created" && folder && typeof payload.directory === "string" && samePath(payload.directory, folder)) this.known.set(payload.sessionId, typeof payload.title === "string" ? payload.title : "")
+      else if (type === "title" && typeof payload.title === "string" && this.known.has(payload.sessionId)) this.known.set(payload.sessionId, payload.title)
+    }
     if (["created", "title", "done", "failed", "settled", "interrupted"].includes(type as string)) this.refreshSoon()
   }
 
@@ -519,8 +689,9 @@ class SessionsTree implements vscode.TreeDataProvider<Row>, vscode.Disposable {
         if (!Array.isArray(all)) return
         this.rows = all
           .filter((r): r is Record<string, unknown> => isObject(r) && typeof r.id === "string" && typeof r.directory === "string" && same(r.directory))
-          .map((r) => ({ id: r.id as string, title: typeof r.title === "string" ? r.title : "", updated: typeof r.updated === "number" ? r.updated : 0 }))
+          .map((r) => ({ id: r.id as string, title: typeof r.title === "string" ? r.title : "", updated: typeof r.updated === "number" ? r.updated : 0, directory: r.directory as string }))
           .sort((a, b) => b.updated - a.updated)
+        for (const r of this.rows) this.known.set(r.id, r.title)
         this.emitter.fire()
       },
       () => undefined

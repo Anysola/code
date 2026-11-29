@@ -10,7 +10,10 @@ import {
   pickMode,
   pickModel,
   send,
+  rememberText,
+  restoredText,
   setDraftText,
+  showAccount,
   useStore,
   type PickedMode,
 } from "./store"
@@ -61,7 +64,13 @@ export function Composer() {
   const draft = useStore((s) => s.draft)
   const account = useStore((s) => s.account)
   const palette = useStore((s) => s.palette)
-  const [text, setText] = useState("")
+  const settings = useStore((s) => s.settings)
+  // A hidden page is not kept alive: what was being typed comes back with the page.
+  const [text, setTextNow] = useState(restoredText)
+  const setText = (t: string) => {
+    setTextNow(t)
+    rememberText(t)
+  }
   const [caret, setCaret] = useState(0)
   const [paths, setPaths] = useState<string[]>([])
   const [active, setActive] = useState(0)
@@ -109,7 +118,7 @@ export function Composer() {
 
   const running = chat.status.kind === "working" || chat.status.kind === "retrying"
   const key = editorKey(editor)
-  const chip = key && key !== dismissed
+  const chip = settings.attachEditorContext && key && key !== dismissed
   // A file outside the folder, or a key or credentials file, only goes when the user adds it.
   const held = !!chip && !editor.auto && optIn !== key
   const attach = !!chip && !held && key !== sentEditor
@@ -201,9 +210,9 @@ export function Composer() {
   return (
     <div className="composer">
       {hint && (
-        <div className="usage" title="Usage of your plan">
+        <button className="usage" title="Account and usage" onClick={showAccount}>
           <Icon name="warning" /> {hint}
-        </div>
+        </button>
       )}
       <div className="compose-box">
         {menu && (

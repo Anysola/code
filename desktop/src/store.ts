@@ -53,7 +53,6 @@ import { getPrefs, loadPrefs, onPrefsFailure, setPref } from "./prefs"
 import { revealing } from "./reveal"
 import { withPackUse } from "./tokens"
 import { folderKey, onBeforeClose, runBeforeClose, sameFolder } from "./ui"
-import { inVsCode, workspaceFolder } from "./vscode"
 
 export type { Mode }
 
@@ -883,13 +882,9 @@ export async function openSession(row: SessionRow) {
   }
 }
 
-/**
- * A new session: in `directory`, else the VS Code window's folder (the extension's panel), else the
- * default folder, else one the user picks.
- */
+/** A new session: in `directory`, else the default folder, else one the user picks. */
 export async function newSession(directory?: string) {
-  if (!directory)
-    directory = workspaceFolder ?? getPrefs().general.defaultFolder ?? (await pickFolder()) ?? undefined
+  if (!directory) directory = getPrefs().general.defaultFolder ?? (await pickFolder()) ?? undefined
   if (!directory) return
   // A new session starts in the mode Settings names; "last" keeps the composer's.
   const startMode = getPrefs().general.startMode
@@ -909,7 +904,7 @@ export async function newSession(directory?: string) {
 
 /** Opens the folder picker where the default folder is. */
 export async function pickFolder() {
-  return bridge.pickFolder(workspaceFolder ?? getPrefs().general.defaultFolder)
+  return bridge.pickFolder(getPrefs().general.defaultFolder)
 }
 
 /** A session with no project: it runs in the app's own folder. */
@@ -2211,8 +2206,7 @@ function worktreeNotice(sessionId: string, worktree: SessionWorktree | null) {
 /** A new session's place, sent only where the folder offers the choice. */
 function placeOf(open: Open): { place?: Place } {
   const info = state.worktreeInfo[folderKey(open.directory)]
-  // In VS Code the agent edits the open folder by default, where the editors see it.
-  return info?.available ? { place: open.place ?? (inVsCode ? "folder" : "worktree") } : {}
+  return info?.available ? { place: open.place ?? "worktree" } : {}
 }
 
 /** The new session's place: its own worktree or the main folder. Only for this new session. */
