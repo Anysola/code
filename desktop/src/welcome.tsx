@@ -22,6 +22,7 @@ import {
   type Open,
 } from "./store"
 import { btn, folderName, Kbd, Mark, sameFolder, Spinner, TitleBar } from "./ui"
+import { workspaceFolder } from "./vscode"
 
 /** What the app is, in one line: on the sign-in screen and the empty window. */
 const WHAT =
@@ -123,9 +124,9 @@ export function SignIn() {
 
 /** The window with no session: open a folder (a recent one), or start with no project. */
 export function Home() {
-  const preferred = usePrefs((p) => p.general.defaultFolder)
+  const preferred = usePrefs((p) => workspaceFolder ?? p.general.defaultFolder)
   const recent = useRecentFolders(5)
-  const folders = [...(preferred ? [preferred] : []), ...recent].slice(0, 5)
+  const folders = [...new Set([...(preferred ? [preferred] : []), ...recent])].slice(0, 5)
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-8">
       <div className="my-auto flex w-full max-w-md flex-col gap-6 py-8">
