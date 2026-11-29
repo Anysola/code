@@ -57,3 +57,13 @@ test("a deleted file is empty", () => {
 test("not a patch", () => {
   assert.equal(applyPatch("a\n", "nothing here"), null)
 })
+
+test("a CRLF file with the core's patch, which keeps the \\r on body lines", () => {
+  const patch = head + "@@ -1,2 +1,3 @@\n one\r\n+new\r\n two\r\n"
+  assert.equal(applyPatch("one\r\ntwo\r\n", patch), "one\r\nnew\r\ntwo\r\n")
+})
+
+test("an added file that exists now is stale", () => {
+  const patch = head + "@@ -0,0 +1,1 @@\n+x\n"
+  assert.equal(proposedText("already\n", { file: "n", patch, status: "added" }), null)
+})

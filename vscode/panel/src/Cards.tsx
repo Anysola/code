@@ -82,7 +82,7 @@ export function PermissionCard({ p }: { p: PermissionRequest }) {
         <button className="secondary" disabled={busy} title="Esc" onClick={() => answer("reject")}>
           Deny
         </button>
-        {p.action === "edit" && files.length > 0 && (
+        {p.action === "edit" && files.length > 0 && files.length <= 4 && (
           <button className="secondary" onClick={compare}>
             <Icon name="diff" /> Open diff
           </button>

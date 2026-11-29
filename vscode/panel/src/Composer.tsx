@@ -3,6 +3,7 @@ import { invoke } from "./host"
 import { Icon, Menu, MenuItem, Sep } from "./Icon"
 import {
   compact,
+  addEditor,
   dismissEditor,
   editorKey,
   interrupt,
@@ -56,6 +57,7 @@ export function Composer() {
   const editor = useStore((s) => s.editor)
   const dismissed = useStore((s) => s.dismissed)
   const sentEditor = useStore((s) => s.sentEditor)
+  const optIn = useStore((s) => s.optIn)
   const draft = useStore((s) => s.draft)
   const account = useStore((s) => s.account)
   const palette = useStore((s) => s.palette)
@@ -108,7 +110,9 @@ export function Composer() {
   const running = chat.status.kind === "working" || chat.status.kind === "retrying"
   const key = editorKey(editor)
   const chip = key && key !== dismissed
-  const attach = !!chip && key !== sentEditor
+  // A file outside the folder, or a key or credentials file, only goes when the user adds it.
+  const held = !!chip && !editor.auto && optIn !== key
+  const attach = !!chip && !held && key !== sentEditor
 
   const pick = (r: Row) => {
     if (!typed) return
@@ -224,12 +228,17 @@ export function Composer() {
         )}
         {chip && (
           <div className="chips">
-            <span className={`chip ${attach ? "" : "sent"}`} title={`${editor.file}${editor.selection ? ` · lines ${editor.selection.start}-${editor.selection.end}` : ""}${attach ? "" : " (already in this conversation)"}`}>
+            <span className={`chip ${held ? "held" : attach ? "" : "sent"}`} title={`${editor.file}${editor.selection ? ` · lines ${editor.selection.start}-${editor.selection.end}` : ""}${attach ? "" : " (already in this conversation)"}`}>
               <Icon name={editor.selection ? "selection" : "file"} />
               <span className="chip-text">
                 {basename(editor.file!)}
                 {editor.selection && `:${editor.selection.start}${editor.selection.end > editor.selection.start ? `-${editor.selection.end}` : ""}`}
               </span>
+              {held && (
+                <button className="chip-add" title="This file is outside the folder or may hold secrets: add it to the message" onClick={addEditor}>
+                  + add
+                </button>
+              )}
               <button className="chip-x" aria-label="Don't attach this file" title="Don't attach" onClick={dismissEditor}>
                 <Icon name="close" />
               </button>

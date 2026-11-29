@@ -128,17 +128,17 @@ async function openInEditor(a: Record<string, unknown>): Promise<HostAnswer> {
     return err(`${target} is no longer on this computer.`)
   }
   const uri = vscode.Uri.file(target)
-  // A folder: this window's own (or one inside it) shows in the Explorer; another opens in a new
-  // window, never replacing this one's workspace.
+  const inWorkspace = !!vscode.workspace.getWorkspaceFolder(uri)
+  // The page names the path: only this window's own folders open without asking, and a folder elsewhere not at all.
   if (!file || isDirectory(target)) {
-    const inside = vscode.workspace.getWorkspaceFolder(uri)
-    if (inside) {
-      await vscode.commands.executeCommand("revealInExplorer", uri)
-      await vscode.commands.executeCommand("workbench.view.explorer")
-    } else {
-      await vscode.commands.executeCommand("vscode.openFolder", uri, { forceNewWindow: true })
-    }
+    if (!inWorkspace) return err("That folder is outside this workspace.")
+    await vscode.commands.executeCommand("revealInExplorer", uri)
+    await vscode.commands.executeCommand("workbench.view.explorer")
     return ok(null)
+  }
+  if (!inWorkspace) {
+    const pick = await vscode.window.showWarningMessage(`Open ${target}? It is outside this folder.`, { modal: true }, "Open")
+    if (pick !== "Open") return ok(null)
   }
   const line = typeof a.line === "number" && Number.isInteger(a.line) && a.line > 0 ? a.line - 1 : 0
   try {

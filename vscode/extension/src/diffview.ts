@@ -9,7 +9,7 @@ import { proposedText, type PatchFile } from "./patch.ts"
 
 export const SCHEME = "anysola-proposed"
 const MAX_PATCH = 4 * 1024 * 1024
-const MAX_FILES = 4
+export const MAX_FILES = 4
 
 export type DiffAsk = {
   requestId: string
@@ -19,7 +19,7 @@ export type DiffAsk = {
   files: PatchFile[]
 }
 
-type Entry = { requestId: string; sessionId: string; rootId: string | null; directory: string; uris: Set<string> }
+type Entry = { requestId: string; sessionId: string; rootId: string | null; directory: string; uris: Set<string>; shown: boolean }
 
 export type Replier = (directory: string, requestId: string, reply: "once" | "reject") => Promise<unknown>
 
@@ -29,6 +29,7 @@ export class DiffView {
   private readonly changed = new vscode.EventEmitter<vscode.Uri>()
 
   private readonly answer: Replier
+  private replying = false
 
   constructor(answer: Replier) {
     this.answer = answer
@@ -42,7 +43,10 @@ export class DiffView {
         onDidChange: this.changed.event,
         provideTextDocumentContent: (uri) => this.texts.get(uri.toString()) ?? "",
       }),
-      vscode.window.tabGroups.onDidChangeTabs(sync),
+      vscode.window.tabGroups.onDidChangeTabs(() => {
+        sync()
+        this.forgetClosed()
+      }),
       vscode.window.tabGroups.onDidChangeTabGroups(sync),
       // No argument is read: they act on the diff that is open, which only this module made.
       vscode.commands.registerCommand("anysola.diffAccept", () => void this.decide("once")),
@@ -53,14 +57,20 @@ export class DiffView {
 
   /** Opens one diff per file of the request (the first few). Resolves to an error text, or null. */
   async open(ask: DiffAsk): Promise<string | null> {
+    if (ask.files.length > MAX_FILES) return "That change touches too many files to compare here."
     if (ask.files.reduce((n, f) => n + f.patch.length, 0) > MAX_PATCH) return "That change is too large to compare here."
-    const entry: Entry = { requestId: ask.requestId, sessionId: ask.sessionId, rootId: ask.rootId, directory: ask.directory, uris: new Set() }
+    // A second Compare of the same request starts from nothing: dropping later would delete what this one sets.
+    this.drop(ask.requestId)
+    const entry: Entry = { requestId: ask.requestId, sessionId: ask.sessionId, rootId: ask.rootId, directory: ask.directory, uris: new Set(), shown: false }
     const opened: { left: vscode.Uri; right: vscode.Uri; title: string }[] = []
-    for (const file of ask.files.slice(0, MAX_FILES)) {
+    for (const file of ask.files) {
       const abs = path.resolve(ask.directory, file.file)
       const target = vscode.Uri.file(abs)
       // Only this window's own folders: the request names the file, and the page that sent it is not trusted with the rest.
       if (!vscode.workspace.getWorkspaceFolder(target)) return "That file is outside this workspace."
+      // The left side is the editor's buffer: unsaved edits would make it differ from the disk the patch was made for.
+      const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === target.toString())
+      if (doc?.isDirty) return "Save the file first, so the comparison matches what the agent sees."
       const current = await read(target)
       const proposed = proposedText(current, file)
       if (proposed === null) return "The file changed since this was asked, so it can't be compared."
@@ -76,9 +86,9 @@ export class DiffView {
       opened.push({ left, right, title: `${path.basename(file.file)} ↔ Anysola Code` })
     }
     if (opened.length === 0) return "Nothing to compare."
-    this.drop(ask.requestId)
     this.byRequest.set(ask.requestId, entry)
     for (const o of opened) await vscode.commands.executeCommand("vscode.diff", o.left, o.right, o.title, { preview: false })
+    entry.shown = true
     return null
   }
 
@@ -103,13 +113,27 @@ export class DiffView {
 
   private async decide(reply: "once" | "reject"): Promise<void> {
     const e = this.active()
-    if (!e) return
+    // A second click while the answer is on its way would answer twice.
+    if (!e || this.replying) return
+    this.replying = true
     try {
       await this.answer(e.directory, e.requestId, reply)
     } catch (err) {
+      // The diff stays open: the request is still waiting.
       void vscode.window.showWarningMessage(`Anysola Code: ${err instanceof Error ? err.message : String(err)}`)
+      return
+    } finally {
+      this.replying = false
     }
     await this.close(e.requestId)
+  }
+
+  /** A diff closed by hand ends its entry, so the request has no Accept/Reject left to answer. */
+  private forgetClosed(): void {
+    const open = new Set(
+      vscode.window.tabGroups.all.flatMap((g) => g.tabs).flatMap((t) => (t.input instanceof vscode.TabInputTextDiff ? [t.input.modified.toString()] : []))
+    )
+    for (const e of [...this.byRequest.values()]) if (e.shown && ![...e.uris].some((u) => open.has(u))) this.drop(e.requestId)
   }
 
   private drop(requestId: string): void {

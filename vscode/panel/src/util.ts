@@ -32,7 +32,13 @@ export function openFile(directory: string, path: string, line?: number) {
 export function openLink(directory: string, href: string) {
   if (/^(https?:|mailto:)/i.test(href)) return void openUrl(href).catch(() => undefined)
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^[a-z]:[\\/]/i.test(href)) return
-  const m = /^(.*?)(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?)?$/.exec(decodeURIComponent(href))
+  let decoded = href
+  try {
+    decoded = decodeURIComponent(href)
+  } catch {
+    // A stray "%": the text as it is.
+  }
+  const m = /^(.*?)(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?)?$/.exec(decoded)
   if (!m || !m[1]) return
   openFile(directory, m[1], Number(m[2] ?? m[3] ?? 1))
 }

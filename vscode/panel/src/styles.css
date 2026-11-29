@@ -196,3 +196,7 @@ button:disabled { cursor: default; opacity: 0.5; }
 .chip.ctx { cursor: pointer; margin-bottom: 2px; padding: 0 6px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
 .chip.ctx:hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-badge-background)); }
 .compose-row .menu.model { min-width: 0; }
+
+.chip.held { background: transparent; color: var(--vscode-descriptionForeground); border: 1px dashed var(--vscode-widget-border, var(--vscode-input-border, currentColor)); }
+.chip-add { color: var(--vscode-textLink-foreground); padding: 0 2px; }
+.chip-add:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }

@@ -9,6 +9,7 @@ import { handleHostRequest, intercept } from "./requests.ts"
 import { webviewHtml } from "./html.ts"
 import { DiffView, type DiffAsk } from "./diffview.ts"
 import type { PatchFile } from "./patch.ts"
+import { inside, isSensitive, samePath } from "./paths.ts"
 
 // Two pages share the host: the chat panel written for VS Code (vscode/panel: the `anysola.chat` view
 // in the secondary side bar, and the same page in an editor tab) and the desktop's whole window
@@ -32,6 +33,9 @@ const listening = new Set<Holder>()
 /** Messages for the chat page that was not loaded yet: it takes them with its hello. */
 const toChatLater: unknown[] = []
 let sessionsTree: SessionsTree
+const activatedAt = Date.now()
+/** The native page the user touched last: where "Add Selection" and the sessions tree send. */
+let lastNative: Holder | null = null
 let diffs: DiffView
 const gate = new RestartGate(60_000)
 let statusItem: vscode.StatusBarItem
@@ -60,8 +64,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
     treeView,
     sessionsTree,
     // The activity bar icon opens the chat in the secondary side bar, as a click on a session does.
+    // Not at startup, when VS Code only restores a side bar that was open.
     treeView.onDidChangeVisibility((e) => {
-      if (e.visible) void vscode.commands.executeCommand(`${CHAT_VIEW}.focus`)
+      if (e.visible && Date.now() - activatedAt > 5000) void vscode.commands.executeCommand(`${CHAT_VIEW}.focus`)
     })
   )
 
@@ -242,10 +247,15 @@ function setup(holder: Holder, kind: Kind): void {
   holder.webview.html = page(holder, kind)
   surfaces.set(holder, kind)
   // Only messages from this page's own webview reach this handler.
-  holder.webview.onDidReceiveMessage((m: unknown) => void onMessage(holder, kind, m))
+  holder.webview.onDidReceiveMessage((m: unknown) => {
+    if (kind === "native") lastNative = holder
+    void onMessage(holder, kind, m)
+  })
+  if ("onDidChangeViewState" in holder) holder.onDidChangeViewState((e) => e.webviewPanel.active && kind === "native" && (lastNative = holder))
   holder.onDidDispose(() => {
     surfaces.delete(holder)
     listening.delete(holder)
+    if (lastNative === holder) lastNative = null
     void closeTerminals(holder)
   })
   startHost()
@@ -381,16 +391,21 @@ function parseDiff(m: Record<string, unknown>): DiffAsk | null {
 // ---------------------------------------------------------------- the editor the chat panel sees
 
 type Selection = { start: number; end: number } | null
-let lastEditor: { file: string; abs: string; selection: Selection } | null = null
+/** `auto`: the file may go with a message on its own (inside the folder, not a key or credentials file). */
+let lastEditor: { file: string; abs: string; selection: Selection; auto: boolean } | null = null
 
 function describe(editor: vscode.TextEditor): typeof lastEditor {
   const uri = editor.document.uri
   if (uri.scheme !== "file") return null
   const folder = workspaceFolder()
   let file = uri.fsPath
-  if (folder) {
+  let within = false
+  if (folder && inside(folder, uri.fsPath)) {
     const rel = path.relative(folder, uri.fsPath)
-    if (!rel.startsWith("..") && !path.isAbsolute(rel)) file = rel.split(path.sep).join("/")
+    if (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel)) {
+      file = rel.split(path.sep).join("/")
+      within = true
+    }
   }
   const sel = editor.selection
   let selection: Selection = null
@@ -399,11 +414,11 @@ function describe(editor: vscode.TextEditor): typeof lastEditor {
     const end = sel.end.character === 0 && sel.end.line > sel.start.line ? sel.end.line : sel.end.line + 1
     selection = { start: sel.start.line + 1, end }
   }
-  return { file, abs: uri.fsPath, selection }
+  return { file, abs: uri.fsPath, selection, auto: within && !isSensitive(uri.fsPath) }
 }
 
 function contextMessage(): unknown {
-  return { t: "context", ...(lastEditor ?? { file: null, abs: null, selection: null }) }
+  return { t: "context", ...(lastEditor ?? { file: null, abs: null, selection: null, auto: true }) }
 }
 
 function trackEditor(ctx: vscode.ExtensionContext): void {
@@ -443,11 +458,18 @@ async function addSelection(): Promise<void> {
   await sendToChat({ t: "mention", text: mention })
 }
 
-/** Brings the chat view up and hands it a message (now if its page is loaded, else with its hello). */
+/** Brings the chat up (the page the user used last, else the side bar view) and hands it a message: to that page only. */
 async function sendToChat(message: unknown): Promise<void> {
+  const target = lastNative && listening.has(lastNative) ? lastNative : [...listening][0]
+  if (target) {
+    if ("reveal" in target) target.reveal(undefined, false)
+    else await vscode.commands.executeCommand(`${CHAT_VIEW}.focus`)
+    void target.webview.postMessage(message)
+    return
+  }
+  // No page loaded yet: the view that is about to load takes it with its hello.
   toChatLater.push(message)
   await vscode.commands.executeCommand(`${CHAT_VIEW}.focus`)
-  if (listening.size) for (const queued of toChatLater.splice(0)) toNative(queued)
 }
 
 // ---------------------------------------------------------------- the sessions of this folder
@@ -491,7 +513,7 @@ class SessionsTree implements vscode.TreeDataProvider<Row>, vscode.Disposable {
   refresh(): void {
     const folder = workspaceFolder()
     if (!host || !folder) return
-    const same = (a: string) => a.replace(/[\\/]+$/, "") === folder.replace(/[\\/]+$/, "")
+    const same = (a: string) => samePath(a, folder)
     host.invoke("sessions", {}).then(
       (all) => {
         if (!Array.isArray(all)) return

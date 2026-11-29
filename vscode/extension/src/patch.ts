@@ -10,7 +10,9 @@ const HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 function parse(patch: string): Hunk[] | null {
   const hunks: Hunk[] = []
   let cur: Hunk | null = null
-  for (const line of patch.split("\n")) {
+  for (let line of patch.split("\n")) {
+    // The core keeps a CRLF file's "\r" on every body line; the text is compared with LF endings.
+    if (line.endsWith("\r")) line = line.slice(0, -1)
     const h = HEADER.exec(line)
     if (h) {
       cur = { oldStart: Number(h[1]), oldCount: h[2] === undefined ? 1 : Number(h[2]), lines: [] }
@@ -82,5 +84,7 @@ function locate(src: string[], old: string[], wanted: number, min: number): numb
 /** The text the file would have: `current` is null for a file that is not there. */
 export function proposedText(current: string | null, file: PatchFile): string | null {
   if (file.status === "deleted") return ""
+  // An "added" file that exists now was made since the ask: the patch does not describe it.
+  if (file.status === "added" && current !== null) return null
   return applyPatch(current ?? "", file.patch)
 }

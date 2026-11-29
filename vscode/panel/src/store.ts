@@ -20,6 +20,7 @@ import type {
   SessionRow,
   View,
 } from "../../../desktop/src/bridge"
+import { samePath } from "../../extension/src/paths.ts"
 import { hello, invoke, onContext, onCore, onHostState, onMention, onNav, openUrl, saveState, savedState, type EditorContext, type HostState } from "./host"
 
 export type PickedMode = Mode | "plan"
@@ -66,6 +67,8 @@ export type State = {
   editor: EditorContext
   /** The editor chip the user closed (its key), so it stays away until the editor changes. */
   dismissed: string | null
+  /** An editor chip the user chose to send although it is not attached by itself (outside the folder, or a key file). */
+  optIn: string | null
   /** What the editor was when the last message of this session went, so the chip is only sent when it changed. */
   sentEditor: string | null
   /** Text for the message box: a mention added from the editor, or a message that never went. */
@@ -90,8 +93,9 @@ let state: State = {
   mode: "edits",
   asks: [],
   account: null,
-  editor: { file: null, abs: null, selection: null },
+  editor: { file: null, abs: null, selection: null, auto: true },
   dismissed: null,
+  optIn: null,
   sentEditor: null,
   draft: { text: "", n: 0 },
   notice: null,
@@ -112,7 +116,7 @@ export function useStore<T>(select: (s: State) => T): T {
 }
 
 const message = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : String(e))
-const sameFolder = (a: string, b: string) => a.replace(/[\\/]+$/, "") === b.replace(/[\\/]+$/, "")
+const sameFolder = samePath
 
 function setChat(patch: Partial<Chat> | ((c: Chat) => Partial<Chat>), sessionId?: string | null) {
   set((s) => {
@@ -303,7 +307,8 @@ export async function openSession(row: SessionRow) {
 }
 
 export async function newSession() {
-  const directory = state.folder
+  // The folder as the host already knows it from this folder's sessions (its spelling of a drive letter or slashes), else as VS Code gave it.
+  const directory = state.sessions[0]?.directory ?? state.folder
   if (!directory) return
   // The session itself is made by the first message.
   set({ chat: emptyChat(directory), asks: [], sentEditor: null })
@@ -560,6 +565,7 @@ export async function replyForm(f: Extract<PendingRequest, { type: "form" }>, an
 }
 
 export const dismissNotice = () => set({ notice: null })
+export const addEditor = () => set((s) => ({ optIn: editorKey(s.editor) }))
 export const dismissEditor = () => set((s) => ({ dismissed: editorKey(s.editor) }))
 export const setDraftText = (text: string) => set((s) => ({ draft: { text, n: s.draft.n } }))
 

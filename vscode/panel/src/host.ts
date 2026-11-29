@@ -12,7 +12,7 @@ declare function acquireVsCodeApi(): VsCodeApi
 const api = acquireVsCodeApi()
 
 export type HostState = "starting" | "ready" | "crashed"
-export type EditorContext = { file: string | null; abs: string | null; selection: { start: number; end: number } | null }
+export type EditorContext = { file: string | null; abs: string | null; selection: { start: number; end: number } | null; auto: boolean }
 
 type Pending = { resolve: (value: unknown) => void; reject: (reason: unknown) => void }
 const pending = new Map<number, Pending>()
@@ -47,7 +47,7 @@ window.addEventListener("message", (e: MessageEvent) => {
       for (const cb of [...listeners.host]) cb(m.state as HostState, m.message as string | undefined)
       return
     case "context":
-      for (const cb of [...listeners.context]) cb({ file: (m.file as string | null) ?? null, abs: (m.abs as string | null) ?? null, selection: (m.selection as EditorContext["selection"]) ?? null })
+      for (const cb of [...listeners.context]) cb({ file: (m.file as string | null) ?? null, abs: (m.abs as string | null) ?? null, selection: (m.selection as EditorContext["selection"]) ?? null, auto: m.auto !== false })
       return
     case "openSession":
       if (typeof m.sessionId === "string") for (const cb of [...listeners.nav]) cb({ t: "openSession", sessionId: m.sessionId })
