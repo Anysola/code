@@ -24,12 +24,24 @@ pub fn set_desktop_client() {
     crate::console::set_no_console();
 }
 
-/// `desktop` in the desktop app; `cli` elsewhere (tests).
+/// Marks this process as another Anysola Code client, before the desktop's own mark (which then
+/// keeps this one): `vscode` for the VS Code extension's host, which runs the desktop's code.
+pub fn set_client(name: &'static str) {
+    let _ = CLIENT.set(name);
+}
+
+/// `desktop` in the desktop app, `vscode` in the VS Code extension's host; `cli` elsewhere (tests).
 pub fn client() -> &'static str {
     CLIENT.get().copied().unwrap_or("cli")
 }
 
-/// User agent of model calls: the plain one plus `desktop` (`cli` in tests).
+/// Whether this process is one of the apps (the desktop app or the VS Code extension's host, which
+/// runs the desktop's code): they keep queued prompts and leftovers a terminal run would drop.
+pub fn is_app() -> bool {
+    matches!(client(), "desktop" | "vscode")
+}
+
+/// User agent of model calls: the plain one plus `desktop` or `vscode` (`cli` in tests).
 pub fn model_user_agent() -> String {
     format!("anysola-code/{VERSION}/{}", client())
 }

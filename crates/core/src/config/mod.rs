@@ -725,6 +725,16 @@ pub(crate) fn system_dir() -> PathBuf {
 /// desktop app's preferences (the mode new sessions start in). The rest of the data dir (plans,
 /// tool output, state, …) is not.
 pub fn protected(paths: &Paths, path: &Path) -> bool {
+    // Windows paths are case-insensitive: another spelling of a file that does not exist yet (which
+    // `resolve` cannot canonicalize) is still that file.
+    let fold = |p: PathBuf| {
+        if cfg!(windows) {
+            PathBuf::from(p.to_string_lossy().to_lowercase())
+        } else {
+            p
+        }
+    };
+    let resolve = |p: &Path| fold(resolve(p));
     let target = resolve(path);
     if target.starts_with(resolve(&system_dir())) {
         return true;
@@ -733,7 +743,11 @@ pub fn protected(paths: &Paths, path: &Path) -> bool {
     const DEFINITIONS: [&str; 8] = [
         "agent", "agents", "mode", "modes", "command", "commands", "skill", "skills",
     ];
-    let roots = [paths.data.clone(), paths.legacy_config_dir()];
+    // Every Anysola Code app's data folder (the desktop's and the VS Code host's): each loads its
+    // own, and one app's agent must not rewrite the other's without asking.
+    let apps = paths.app_data_dirs();
+    let mut roots = apps.clone();
+    roots.push(paths.legacy_config_dir());
     if roots.iter().any(|root| {
         DEFINITIONS
             .iter()
@@ -741,15 +755,28 @@ pub fn protected(paths: &Paths, path: &Path) -> bool {
     }) {
         return true;
     }
-    let database = paths.database().display().to_string();
     // The global instructions join every project's system prompt.
-    let mut files = vec![
-        paths.config_file(),
-        paths.desktop_prefs(),
-        paths.data.join("AGENTS.md"),
-        paths.legacy_config_dir().join("AGENTS.md"),
-    ];
-    files.extend(["", "-wal", "-shm", "-journal"].map(|s| PathBuf::from(format!("{database}{s}"))));
+    let mut files = vec![paths.legacy_config_dir().join("AGENTS.md")];
+    for app in &apps {
+        let app = Paths {
+            home: paths.home.clone(),
+            data: app.clone(),
+            legacy_config: paths.legacy_config.clone(),
+        };
+        let database = app.database().display().to_string();
+        files.extend([
+            app.config_file(),
+            app.desktop_prefs(),
+            app.data.join("AGENTS.md"),
+            // The VS Code host's address and key: rewritten, they would point windows elsewhere.
+            app.data.join("host.json"),
+            app.data.join("host.sock"),
+            app.data.join("host.lock"),
+        ]);
+        files.extend(
+            ["", "-wal", "-shm", "-journal"].map(|s| PathBuf::from(format!("{database}{s}"))),
+        );
+    }
     files.extend(NAMES.map(|name| paths.legacy_config_dir().join(name)));
     files.iter().any(|file| resolve(file) == target)
 }
@@ -1112,6 +1139,8 @@ pub fn load(paths: &Paths, directory: &Path, options: &LoadOptions) -> Config {
         .iter()
         .cloned()
         .chain([".claude", ".agents"].map(|name| resolve(&paths.home.join(name))))
+        // The other app's data folder (`~/.anysola` seen from the VS Code host) is not a project's.
+        .chain(paths.app_data_dirs().iter().map(|dir| resolve(dir)))
         .collect();
     let global_files: Vec<PathBuf> = [&system, &legacy]
         .into_iter()
@@ -1763,8 +1792,23 @@ mod protected_tests {
             paths.state_dir().join("x"),
             paths.data.join("other.json"),
             paths.data.join("agentx/a.md"),
+            paths.home.join(".anysola-vscode/plan/p.md"),
         ] {
             assert!(!protected(&paths, &path), "{}", path.display());
+        }
+        // The other app's data folder is protected the same way.
+        let other = paths.home.join(".anysola-vscode");
+        for path in [
+            other.join("config.json"),
+            other.join("desktop.json"),
+            other.join("AGENTS.md"),
+            other.join("anysola.db"),
+            other.join("anysola.db-wal"),
+            other.join("skills/s/SKILL.md"),
+            other.join("agent/x.md"),
+            other.join("host.json"),
+        ] {
+            assert!(protected(&paths, &path), "{}", path.display());
         }
     }
 }

@@ -224,7 +224,7 @@ fn build_bwrap_args(
     let root_s = root.to_string_lossy().into_owned();
     let cwd_s = cwd_real.to_string_lossy().into_owned();
 
-    let mut out = vec![
+    let mut out: Vec<String> = vec![
         "--ro-bind".into(),
         "/".into(),
         "/".into(),
@@ -273,6 +273,38 @@ fn build_bwrap_args(
     } else {
         for (var, value) in TMP_CACHES {
             out.extend(["--setenv".into(), var.into(), value.into()]);
+        }
+    }
+    // Both apps' data folders stay read-only when the writable root holds them (a root of $HOME):
+    // a command could otherwise rewrite the user's config, hooks or database. A cache inside one
+    // is bound writable again after.
+    let data_dirs: Vec<PathBuf> = crate::paths::APP_DATA_DIRS
+        .iter()
+        .map(|name| crate::paths::home_dir().join(name))
+        .filter(|dir| std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()))
+        .map(|dir| std::fs::canonicalize(&dir).unwrap_or(dir))
+        .filter(|dir| dir.starts_with(&root) && dir != &root)
+        .collect();
+    for dir in &data_dirs {
+        let dir = dir.to_string_lossy().into_owned();
+        out.extend(["--ro-bind".into(), dir.clone(), dir]);
+    }
+    if !data_dirs.is_empty()
+        && let Some(cache) = cache_dir
+            .map(|c| std::fs::canonicalize(c).unwrap_or_else(|_| c.to_path_buf()))
+            .filter(|c| data_dirs.iter().any(|d| c.starts_with(d)))
+    {
+        let cache = cache.to_string_lossy().into_owned();
+        out.extend(["--bind".into(), cache.clone(), cache]);
+    }
+    // The VS Code host's key, hidden last so no writable bind above shows it again: with it a
+    // sandboxed command could connect to the host's socket and drive it (open an unsandboxed
+    // terminal, change settings). The socket alone is useless.
+    for name in crate::paths::APP_DATA_DIRS {
+        let key = crate::paths::home_dir().join(name).join("host.json");
+        if std::fs::symlink_metadata(&key).is_ok_and(|m| m.is_file()) {
+            let key = key.to_string_lossy().into_owned();
+            out.extend(["--ro-bind".into(), "/dev/null".into(), key]);
         }
     }
     out.extend([

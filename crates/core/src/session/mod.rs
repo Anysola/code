@@ -430,7 +430,7 @@ const TITLE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// pending prompt (not control items such as a compaction), as it always has.
 fn drop_next_input(shared: &Shared, session_id: &str) -> bool {
     let rows = shared.db.inbox(session_id).unwrap_or_default();
-    if crate::version::client() != "desktop" {
+    if !crate::version::is_app() {
         let mut unsent = false;
         for row in rows.iter().filter(|r| r.kind != "compaction") {
             if matches!(shared.db.inbox_remove(&row.id), Ok(true)) {

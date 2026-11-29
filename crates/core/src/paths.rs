@@ -5,6 +5,22 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
+/// The data folders of the Anysola Code apps under home: the desktop app's and the VS Code
+/// extension's host's. Each app runs on its own (its code assumes one process per database), and
+/// every app protects all of them (`config::protected`): an agent in one app must not rewrite the
+/// other's config, instructions, database or preferences without asking.
+pub const APP_DATA_DIRS: [&str; 2] = [".anysola", ".anysola-vscode"];
+
+static DATA_DIR: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Names this process's data folder under home, before any [`Paths`] is made: one of
+/// [`APP_DATA_DIRS`]. The VS Code extension's host sets `.anysola-vscode`; anything else is ignored.
+pub fn set_data_dir_name(name: &'static str) {
+    if APP_DATA_DIRS.contains(&name) {
+        let _ = DATA_DIR.set(name);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Paths {
     pub home: PathBuf,
@@ -23,7 +39,7 @@ impl Paths {
 
     /// The layout for a given home, with the legacy config dir taken from the environment.
     pub fn under(home: PathBuf) -> Self {
-        let data = home.join(".anysola");
+        let data = home.join(DATA_DIR.get().copied().unwrap_or(APP_DATA_DIRS[0]));
         let legacy_config =
             if let Some(dir) = crate::env::var_os("CONFIG_DIR").filter(|v| !v.is_empty()) {
                 PathBuf::from(dir)
@@ -47,6 +63,18 @@ impl Paths {
             legacy_config: home.join(".config").join("opencode"),
             home,
         }
+    }
+
+    /// This app's data folder and the other apps' ([`APP_DATA_DIRS`]), this one first.
+    pub fn app_data_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = vec![self.data.clone()];
+        for name in APP_DATA_DIRS {
+            let dir = self.home.join(name);
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+        dirs
     }
 
     pub fn database(&self) -> PathBuf {
@@ -141,7 +169,7 @@ impl Paths {
     }
 }
 
-fn home_dir() -> PathBuf {
+pub(crate) fn home_dir() -> PathBuf {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     env::var_os(var)
         .filter(|v| !v.is_empty())

@@ -1463,7 +1463,7 @@ impl<'a> Held<'a> {
                 // Held and released in one step: a prompt sent meanwhile is either among the
                 // leftovers the window shows, or finds the session free and starts its own turn.
                 // The terminal keeps them as they were: it has no way to send a queue.
-                if crate::version::client() == "desktop" {
+                if crate::version::is_app() {
                     let _ = crate::session::inbox::hold_leftovers(&shared.db, &self.session_id);
                 }
                 self.release(&mut turns);
