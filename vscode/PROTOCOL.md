@@ -94,7 +94,7 @@
 ## Webview <-> extension (postMessage), mirrors the above
 - webview -> ext: `{t: "invoke", id, cmd, args}` (only the commands in `extension/src/allow.ts`, which
   `test/allow.test.ts` keeps equal to the `invoke("...")` calls in `vscode/panel/src`; any other answers `err` "Not available here."; a
-  `prompt` / `run_command` whose `request.place` is neither absent nor `"folder"` is refused the same way); ext -> webview: `{t: "result", id, ok}` / `{t: "result", id, err}`.
+  `prompt` / `run_command` whose `request.place` is not exactly `"folder"` (absent or null included: the host reads a missing place as a new worktree) is refused the same way); ext -> webview: `{t: "result", id, ok}` / `{t: "result", id, err}`.
 - ext -> webview: `{t: "event", event, payload}` (broadcast to every open Anysola webview).
 - webview -> ext: `{t: "opener.url", id, url}` answered with `{t: "result", id, ok|err}` (http, https and mailto only).
 - ext -> webview: `{t: "focus"}`: the chat was opened or focused by a command (the keybinding, the status bar, the editor
@@ -146,7 +146,10 @@ commands are refused):
 - `anysola.notifyWhenDone`: the ONE "finished" notification, on the host's `done` event, shown by the window that has the
   session's folder, only while VS Code is not focused and only when the setting is on, once per `done`, with an "Open" action that opens
   the session in the chat. (Two windows on the same folder each show it.)
+- `anysola.notifyWhenWaiting` (default on): a notification when a session needs an answer, from the core events the extension sees
+  (`permission`, `question`, `form`, and a `trust` event after which the host's `trust` still lists an undecided item); only while VS Code
+  is not focused, only in the window whose folder the request is in, once per request (until it is answered), with an "Open" action.
 - Welcome texts of the two views switch on context keys the extension sets: `anysola.hasFolder` (a local folder is open),
-  `anysola.hostState` (`starting` | `ready` | `crashed`), `anysola.signedOut` (`auth_status` said so). A view that cannot read its
+  `anysola.hostState` (`starting` | `ready` | `crashed`), `anysola.signedOut` (`auth_status` said `signedIn: false` without a `fault`), `anysola.updating` (starting, with a version-mismatch message: the welcome says the previous agent must stop first). A view that cannot read its
   list shows the error as its message line. The status bar item and the keybinding (`Ctrl+Esc` Linux,
   `Ctrl+Shift+Q` Windows) open the chat; the status bar item exists only in a window with a folder.

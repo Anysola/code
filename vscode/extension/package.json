@@ -415,8 +415,13 @@
       },
       {
         "view": "anysola.sessions",
-        "when": "anysola.hasFolder && anysola.hostState == 'starting'",
+        "when": "anysola.hasFolder && anysola.hostState == 'starting' && !anysola.updating",
         "contents": "Starting the agent."
+      },
+      {
+        "view": "anysola.sessions",
+        "when": "anysola.hasFolder && anysola.hostState == 'starting' && anysola.updating",
+        "contents": "Anysola Code was updated; waiting for the previous agent to stop."
       },
       {
         "view": "anysola.sessions",
@@ -440,8 +445,13 @@
       },
       {
         "view": "anysola.mcp",
-        "when": "anysola.hasFolder && anysola.hostState == 'starting'",
+        "when": "anysola.hasFolder && anysola.hostState == 'starting' && !anysola.updating",
         "contents": "Starting the agent."
+      },
+      {
+        "view": "anysola.mcp",
+        "when": "anysola.hasFolder && anysola.hostState == 'starting' && anysola.updating",
+        "contents": "Anysola Code was updated; waiting for the previous agent to stop."
       },
       {
         "view": "anysola.mcp",
@@ -490,6 +500,11 @@
           "type": "boolean",
           "default": false,
           "markdownDescription": "Show a notification when a session finishes while VS Code is not the focused window."
+        },
+        "anysola.notifyWhenWaiting": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show a notification when a session needs an answer (a permission, a question, a form) while VS Code is not the focused window."
         }
       }
     },

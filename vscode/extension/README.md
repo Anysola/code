@@ -14,7 +14,7 @@ It is the same agent as the Anysola Code desktop app, with VS Code's own UI: onl
 
 - **Chat:** the side bar on the right (`Ctrl+Esc` on Linux, `Ctrl+Shift+Q` on Windows). Its `...` menu has Account and Usage (plan, 5-hour and weekly limits, Code packs, saved resets, devices), Settings, Open Config, Open Personal Instructions, Manage Saved Permissions and Open in New Tab. A project's hooks, MCP servers, formatters and rules wait in a card in the chat until you allow them.
 - **Sessions** and **MCP Servers** views in the activity bar. Sessions can be renamed or deleted from the row; MCP servers can be enabled, disabled, retried and signed in or out.
-- **Settings** (`Anysola Code` in VS Code's Settings): `anysola.defaultMode`, `anysola.defaultModel`, `anysola.attachEditorContext`, `anysola.notifyWhenDone`.
+- **Settings** (`Anysola Code` in VS Code's Settings): `anysola.defaultMode`, `anysola.defaultModel`, `anysola.attachEditorContext`, `anysola.notifyWhenDone`, `anysola.notifyWhenWaiting`.
 - **Config:** `Anysola Code: Open Config` opens `~/.anysola-vscode/config.json` with completion and hover for permissions, MCP, hooks, models, agents, instructions, formatters, LSP and the sandbox. Saving it is enough.
 - **Changes** the agent makes are in your files: use Source Control to review them.
 

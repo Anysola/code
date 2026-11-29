@@ -57,6 +57,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
   ctx.subscriptions.push(statusItem)
   setContext("anysola.hostState", state)
   setContext("anysola.signedOut", false)
+  setContext("anysola.updating", false)
   folderChanged()
   ctx.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(folderChanged))
 
@@ -154,6 +155,8 @@ function setState(next: State, message?: string): void {
   stateMessage = message
   broadcast({ t: "host", state, ...(message ? { message } : {}) })
   void vscode.commands.executeCommand("setContext", "anysola.hostState", next)
+  // The views' welcome says why the start waits: only a version mismatch sets a message while "starting".
+  setContext("anysola.updating", next === "starting" && !!message)
   if (next !== "ready") {
     // What the trees showed came from an agent that is gone: their welcome text says what is wrong.
     sessionsTree.clear()
@@ -184,7 +187,8 @@ async function checkAuth(): Promise<void> {
   if (!h || state !== "ready") return
   try {
     const r = await h.invoke("auth_status", {})
-    if (host === h) setContext("anysola.signedOut", isObject(r) && r.signedIn === false)
+    // A data fault (`fault` set) is not a sign-out: the account's data is unreadable, the user may still be signed in.
+    if (host === h) setContext("anysola.signedOut", isObject(r) && r.signedIn === false && !r.fault)
   } catch {
     // The trees show their own errors; the sign-in state stays as it was.
   }
@@ -508,6 +512,61 @@ function onCore(payload: unknown): void {
       if (pick === "Open") void sendToChat({ t: "openSession", sessionId: id })
     })
   }
+  notifyWaiting(payload, folder)
+}
+
+/** Requests already announced, so one card notifies once (cleared when it is answered). */
+const waitingShown = new Set<string>()
+
+/**
+ * `anysola.notifyWhenWaiting`: a session needs an answer (permission, question, form, trust card) and this window is
+ * not focused. Driven by the core events the window already sees; only the window whose folder the request is in shows it.
+ */
+function notifyWaiting(payload: Record<string, unknown>, folder: string | null | undefined): void {
+  const type = payload.type
+  const key =
+    type === "permission" || type === "question" ? `r:${String(payload.requestId)}` : type === "form" ? `f:${String(payload.formId)}` : undefined
+  if (type === "permissionReplied" || type === "questionReplied") return void waitingShown.delete(`r:${String(payload.requestId)}`)
+  if (type === "formReplied") return void waitingShown.delete(`f:${String(payload.formId)}`)
+  if (type === "trust") return void trustWaiting(payload, folder)
+  if (!key || typeof payload.directory !== "string") return
+  if (!folder || !samePath(payload.directory, folder)) return
+  if (waitingShown.has(key)) return
+  waitingShown.add(key)
+  if (waitingShown.size > 200) waitingShown.delete(waitingShown.values().next().value as string)
+  const what =
+    type === "permission" ? "wants your permission" : type === "question" ? "has a question" : "needs a form filled in"
+  const id = typeof payload.rootId === "string" ? payload.rootId : typeof payload.sessionId === "string" ? payload.sessionId : undefined
+  showWaiting(`Anysola Code ${what}.`, id)
+}
+
+/** A trust event also fires for an answer: only an item still undecided asks. */
+function trustWaiting(payload: Record<string, unknown>, folder: string | null | undefined): void {
+  if (!folder || typeof payload.directory !== "string" || !samePath(payload.directory, folder)) return
+  if (vscode.window.state.focused || !host || state !== "ready") return
+  if (vscode.workspace.getConfiguration("anysola").get<boolean>("notifyWhenWaiting") === false) return
+  const h = host
+  void h.invoke("trust", { directory: payload.directory }).then(
+    (items) => {
+      if (host !== h || !Array.isArray(items)) return
+      const digests = items.filter((i) => isObject(i) && i.decision === null).map((i) => String((i as Record<string, unknown>).digest))
+      const key = digests.length ? `t:${payload.directory}:${digests.sort().join(",")}` : undefined
+      for (const k of [...waitingShown]) if (k.startsWith(`t:${payload.directory}:`) && k !== key) waitingShown.delete(k)
+      if (!key || waitingShown.has(key)) return
+      waitingShown.add(key)
+      showWaiting("Anysola Code asks whether to trust this folder's project files.", undefined)
+    },
+    () => {}
+  )
+}
+
+function showWaiting(message: string, sessionId: string | undefined): void {
+  if (vscode.window.state.focused) return
+  if (vscode.workspace.getConfiguration("anysola").get<boolean>("notifyWhenWaiting") === false) return
+  void vscode.window.showInformationMessage(message, "Open").then((pick) => {
+    if (pick !== "Open") return
+    void sendToChat(sessionId ? { t: "openSession", sessionId } : null)
+  })
 }
 
 /** Tells the chat pages that sessions went away or changed: they read the list again and leave a removed one. */
