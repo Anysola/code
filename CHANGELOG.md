@@ -6,14 +6,16 @@ branch.
 
 ## 1.8.0 (2026-11-29)
 
-- **Anysola Code for VS Code:** the same app in a VS Code panel. `Ctrl+Esc` (or "Anysola Code: Open", the status
-  bar item, the editor's title button) opens it on the window's folder; new sessions work in that folder, so the
-  editors and the Explorer show the agent's edits as they land (a worktree is still one click away in the message
-  box). Links in replies open the file at the line in VS Code, the panel follows VS Code's light or dark theme,
-  and several VS Code windows share one helper process. The extension keeps its own data in `~/.anysola-vscode`:
-  sign in once; your personal config, instructions, agents, commands and skills are copied from the desktop app on
-  the first start. It does not run in Restricted Mode. Install it from the VS Code Marketplace or Open VSX
-  ("Anysola Code"), or from this release's `.vsix` (Windows x64, Linux x64 and arm64).
+- **Anysola Code for VS Code:** an extension that runs the agent inside VS Code. The Anysola icon in the activity
+  bar lists this folder's sessions; the chat opens in the side bar on the right (also `Ctrl+Esc`, the editor's
+  title button and the status bar), in VS Code's own theme and fonts. The open file and selection go along as
+  context (`Alt+K` adds a selection), `@` adds files and `/` runs commands, and the model, effort and mode sit
+  under the message box. The agent edits the folder in place, so the editors show its changes; an edit that asks
+  first opens in VS Code's diff with Accept and Reject. Settings, usage, MCP servers, hooks and Review are in
+  "Settings and full view". The extension keeps its own data in `~/.anysola-vscode`: sign in once; your personal
+  config, instructions, agents, commands and skills are copied from the desktop app on the first start. It does
+  not run in Restricted Mode. Install it from the VS Code Marketplace or Open VSX ("Anysola Code"), or from this
+  release's `.vsix` (Windows x64, Linux x64 and arm64).
 - **Neither app's agent rewrites the other's files without asking:** the desktop app and the extension each ask
   before an edit to the other's config, instructions, preferences, database or definitions, as they do for their
   own; with the shell sandbox on, both data folders stay read-only to commands even when the writable folder holds

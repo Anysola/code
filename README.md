@@ -19,10 +19,12 @@ The first start opens a device sign-in at https://account.anysola.com/device in 
 
 ## VS Code
 
-The extension (`vscode/`) is the same app in a VS Code panel: `Ctrl+Esc` (or "Anysola Code: Open") opens it on the
-window's folder, and the agent edits that folder directly, so the editors show its changes. It runs the desktop
-app's own code in a helper process, `anysola-code-host`, shared by all VS Code windows; nothing else can connect to
-it (a socket or pipe only you can open, a key checked both ways).
+The extension (`vscode/`) puts Anysola Code in VS Code: the Anysola icon in the activity bar lists the folder's
+sessions, and the chat opens in the side bar on the right (`Ctrl+Esc`). The open file and selection go along as
+context (`Alt+K` adds a selection), and an edit that asks first opens in VS Code's diff with Accept and Reject. The
+agent edits the window's folder directly. It runs the desktop app's own code in a helper process,
+`anysola-code-host`, shared by all VS Code windows; nothing else can connect to it (a socket or pipe only you can
+open, a key checked both ways). Settings, usage, MCP, hooks and Review open from the chat's menu.
 
 The extension keeps its own data in `~/.anysola-vscode`: sign in once in VS Code. On its first start it copies your
 personal config from `~/.anysola` (`config.json`, `AGENTS.md`, agents, commands, modes, skills); after that the two
