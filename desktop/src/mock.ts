@@ -423,7 +423,7 @@ const info: Info = {
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
-/** The packs the `?state=` picks: `pack` (windows full, one pack), `packs` (two), `pack-low` (one nearly used up). */
+/** The packs the `?state=` picks: `pack` (a Pro plan, windows full, one pack), `packs` (two), `pack-low` (one nearly used up), `free-pack` (a free plan with one pack: the windows are full in the data and hidden in the app), `free` (a free plan, no pack). */
 function packsFor(state: string): CodePack[] {
   const pack = (id: string, models: string[], tokens: number, usedTokens: number, days: number): CodePack => ({
     id,
@@ -432,6 +432,7 @@ function packsFor(state: string): CodePack[] {
     usedTokens,
     expiresAt: iso(now + days * 86_400_000),
   })
+  if (state === "free-pack") return [pack("pk_1", ["claude-sonnet-5-5", "claude-haiku-5-5"], 500_000_000, 88_000_000, 7)]
   if (state === "pack") return [pack("pk_1", ["claude-sonnet-5-5"], 500_000_000, 88_000_000, 7)]
   if (state === "packs")
     return [
@@ -443,20 +444,24 @@ function packsFor(state: string): CodePack[] {
 }
 
 function accountFor(state: string, bank: number): Account {
-  const limited = state === "limited" || state === "crowded" || state === "pack"
+  const limited = state === "limited" || state === "crowded" || state === "pack" || state === "free-pack"
+  // A free account: the gateway still sends the windows (old clients read them), but no resets;
+  // the app shows its packs only.
+  const free = state === "free" || state === "free-pack"
+  const packs = packsFor(state)
   return {
     expired: false,
-    plan: state === "pack" || state === "pack-low" || state === "packs" ? "free" : "pro",
-    included: true,
-    packs: packsFor(state),
+    plan: free ? "free" : "pro",
+    included: !free || packs.length > 0,
+    packs,
     fiveHour: { percent: limited ? 100 : 34, resetsAt: iso(now + (limited ? 1.2 : 2.4) * 3_600_000) },
     weekly: { percent: limited ? 61 : 12, resetsAt: iso(now + 4 * 86_400_000) },
     // A pack holder is never shut out: the gateway reports no blocking window.
-    blockedBy: limited && state !== "pack" ? "five_hour" : null,
+    blockedBy: limited && state !== "pack" && !free ? "five_hour" : null,
     bank: [
       { id: "rst_1", expiresAt: iso(now + 9 * 86_400_000), scope: "five_hour" as const },
       { id: "rst_2", expiresAt: iso(now + 23 * 86_400_000), scope: "both" as const },
-    ].slice(2 - bank),
+    ].slice(free ? 2 : 2 - bank),
     requestsToday: 143,
     event:
       state === "event"

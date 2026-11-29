@@ -8,7 +8,13 @@ import { useEffect, useState } from "react"
 import { MAX_BUDGET, type SessionUsage } from "./bridge"
 import { editBudget, useChrome } from "./chrome"
 import { setBudget, useStore, type Open } from "./store"
+import { limitsView } from "./tokens"
 import { btn, cn, Popover, Tooltip } from "./ui"
+
+/** False for a free account: it has no 5-hour window, so a share of it means nothing. */
+export function useWindows(): boolean {
+  return useStore((s) => !s.account || s.account.expired || limitsView(s.account).windows)
+}
 
 /** The open session's usage and budget, as last read or sent; null before the first read. */
 export function useUsage(sessionId: string | null): SessionUsage | null {
@@ -124,9 +130,10 @@ function Meter({ u }: { u: SessionUsage & { budget: number } }) {
 export function HeaderBudget({ open }: { open: Open }) {
   const usage = useUsage(open.sessionId)
   const editing = useChrome((c) => c.budgeting)
+  const windows = useWindows()
   // The editor belongs to the session it opened for.
   useEffect(() => () => editBudget(false), [open.sessionId])
-  if (!open.sessionId || (usage?.budget == null && !editing)) return null
+  if (!windows || !open.sessionId || (usage?.budget == null && !editing)) return null
   const spent = usage && usage.budget !== null ? (usage as SessionUsage & { budget: number }) : null
   return (
     <div className="relative">

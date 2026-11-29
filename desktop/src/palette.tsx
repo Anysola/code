@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 
 import type { Item, SessionRow } from "./bridge"
 import { askDiscard, editBudget, flash, jumpTo, setPaletteMode, setReviewing, showPalette, showShortcuts, togglePreview, toggleTerminal, useChrome } from "./chrome"
+import { useWindows } from "./budget"
 import { modes } from "./composer"
 import { KEYS } from "./shortcuts"
 import { closeSettings, forkSession, importSession, isRunning, newSession, notify, openSession, openSettings, pickMode, undoApplyWorktree, useStore, useWorktree, useWorktreeInfo } from "./store"
@@ -22,6 +23,7 @@ function useCommands(): Command[] {
   const mode = useStore((s) => s.mode)
   const busy = useStore((s) => !!s.open?.sessionId && s.busy.has(s.open.sessionId))
   const budget = useStore((s) => (s.open?.sessionId ? (s.usage[s.open.sessionId]?.budget ?? null) : null))
+  const windows = useWindows()
   const worktree = useWorktree(open?.sessionId)
   // In a git folder a fork gets its own worktree with the files as they were.
   const isolates = useWorktreeInfo(open?.directory)?.available ?? false
@@ -58,14 +60,15 @@ function useCommands(): Command[] {
         icon: <GitBranch className={i} strokeWidth={1.75} />,
         run: () => void forkSession(directory, sessionId, null),
       })
-    list.push(
-      {
+    if (windows)
+      list.push({
         id: "budget",
         label: budget === null ? "Set budget…" : "Change budget…",
         icon: <Wallet className={i} strokeWidth={1.75} />,
         // After the palette has gone, so the popover isn't closed by the focus going back.
         run: () => setTimeout(() => editBudget(true), 0),
-      },
+      })
+    list.push(
       { id: "review", label: "Review changes", icon: <SquarePen className={i} strokeWidth={1.75} />, keys: KEYS.review, run: () => setReviewing(true) }
     )
     if (worktree?.state === "ready")

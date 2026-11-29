@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import type { Account, CodePack, Usage, Window as AccountWindow } from "../bridge"
 import { capitalize } from "../composer"
 import { currentBridge, loadAccount, requireSignIn, setAccount, signOut, useStore } from "../store"
-import { leftLine, modelNames, packLow, packPercent } from "../tokens"
+import { GIFT_URL, leftLine, limitsView, modelNames, NEEDS_PACK, packLow, packPercent, PLANS_URL } from "../tokens"
 import { ago, btn, cn, resetsIn } from "../ui"
 import { Confirm, day, Group, LinkRow, Loaded, message, Row, Section, Segmented, useLoad, Value } from "./controls"
 
@@ -135,16 +135,19 @@ function Devices() {
 
 export function UsageSection() {
   const account = useAccount()
+  // Until the account is read there is nothing to hide: the windows show their empty rows.
+  const view = account && account !== "expired" ? limitsView(account) : { windows: true, resets: true, event: true, needsPack: false }
   return (
     <Section title="Usage">
       {account === "expired" ? (
         <Expired />
       ) : (
         <>
-          <Limits account={account} />
-          {account && account.packs.length > 0 && <Packs packs={account.packs} />}
-          {account?.event && <Promotion event={account.event} />}
-          {account && <Bank account={account} />}
+          {view.windows && <Limits account={account} />}
+          {view.needsPack && <NeedsPack />}
+          {account && account.packs.length > 0 && <Packs packs={account.packs} free={!view.windows} />}
+          {view.event && account?.event && <Promotion event={account.event} />}
+          {view.resets && account && <Bank account={account} />}
           <Requests />
         </>
       )}
@@ -201,13 +204,27 @@ function Meter({ label, window: w, blocking }: { label: string; window: AccountW
   )
 }
 
+/** A free account with no pack to spend: what runs Code for it, and where to get one. */
+function NeedsPack() {
+  return (
+    <Group label="Anysola Code" note={NEEDS_PACK}>
+      <LinkRow label="See plans" url={PLANS_URL} />
+      <LinkRow label="Redeem a code" url={GIFT_URL} />
+    </Group>
+  )
+}
+
 /** Code packs: tokens on named models until a date, outside the windows. Nothing without one. */
-function Packs({ packs }: { packs: CodePack[] }) {
+function Packs({ packs, free }: { packs: CodePack[]; free: boolean }) {
   const known = useStore((s) => s.open?.info?.models)
   return (
     <Group
       label="Code packs"
-      note="Tokens for Anysola Code on the models named. Your plan’s limits are used first where they cover the model."
+      note={
+        free
+          ? "Tokens for Anysola Code on the models named."
+          : "Tokens for Anysola Code on the models named. Your plan’s limits are used first where they cover the model."
+      }
     >
       {packs.map((p) => {
         const percent = packPercent(p)
@@ -413,7 +430,7 @@ export function BillingSection() {
       ) : (
         <>
           <Group note="Payments happen on account.anysola.com. The app never asks for card details.">
-            <Row label="Plan" hint="Chat and Code share a 5-hour and a weekly limit">
+            <Row label="Plan" hint={account && !limitsView(account).windows ? undefined : "Chat and Code share a 5-hour and a weekly limit"}>
               <Value>{account ? plan(account) : "…"}</Value>
             </Row>
           </Group>

@@ -64,3 +64,27 @@ export function withPackUse(
   if (at < 0 || packs[at].usedTokens >= used.usedTokens) return packs
   return packs.map((p, i) => (i === at ? { ...p, usedTokens: used.usedTokens } : p))
 }
+
+/** The `free` plan has no Code limits of its own: only a pack (from a gift) lets it in. */
+export function isFree(plan: string | null | undefined): boolean {
+  return plan?.trim().toLowerCase() === "free"
+}
+
+/**
+ * What the app shows of an account's limits. A free account sees its Code packs and nothing of
+ * the windows, saved resets or events (the server sends none that apply); every other plan
+ * sees all of it. `needsPack` is a free account with no pack that has tokens left.
+ */
+export function limitsView(account: { plan: string | null; packs: CodePack[] }): {
+  windows: boolean
+  resets: boolean
+  event: boolean
+  needsPack: boolean
+} {
+  const free = isFree(account.plan)
+  return { windows: !free, resets: !free, event: !free, needsPack: free && !hasPackLeft(account.packs) }
+}
+
+export const NEEDS_PACK = "Anysola Code runs on a Pro plan or a Code pack."
+export const PLANS_URL = "https://www.anysola.com/pricing"
+export const GIFT_URL = "https://www.anysola.com/gift"

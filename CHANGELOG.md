@@ -4,6 +4,14 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.7.1 (2026-11-29)
+
+- **Free accounts see Code packs only:** Anysola Code no longer has a free tier. An account on the free plan
+  runs Code only on a Code pack (from a gift), and the app now shows only that: the 5-hour and weekly limits,
+  saved resets, promotions and session budgets are gone for it, in Settings → Usage, the sidebar and the
+  message box. With no pack, Usage and the sidebar say "Anysola Code runs on a Pro plan or a Code pack." with
+  "See plans" and "Redeem a code". Pro and Team look the same as before, packs included.
+
 ## 1.7.0 (2026-11-29)
 
 - **A refused account is not a lost sign-in:** when Anysola says no to this account (Code is paused, the plan

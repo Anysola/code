@@ -40,7 +40,7 @@ import {
   useChrome,
   type DeleteAsk,
 } from "./chrome"
-import { HeaderBudget } from "./budget"
+import { HeaderBudget, useWindows } from "./budget"
 import { usePrefs } from "./prefs"
 import { GitMenu, useChangeCounts } from "./review"
 import { KEYS } from "./shortcuts"
@@ -291,6 +291,7 @@ function SessionMenu({ open, onRename }: { open: Open; onRename: () => void }) {
   const scratch = useStore((s) => s.scratch)
   const row = useStore((s) => s.sessions.find((r) => r.id === open.sessionId) ?? null)
   const budget = useStore((s) => (open.sessionId ? (s.usage[open.sessionId]?.budget ?? null) : null))
+  const windows = useWindows()
   const { editor } = useEditor()
   const own = sameFolder(open.directory, scratch)
   const go = (f: () => void) => () => {
@@ -335,7 +336,7 @@ function SessionMenu({ open, onRename }: { open: Open; onRename: () => void }) {
             <FileDown className="size-3.5 text-muted" /> Export…
           </MenuItem>
         )}
-        {open.sessionId && (
+        {open.sessionId && windows && (
           // After the menu has gone and given focus back, or the popover would close at once.
           <MenuItem onSelect={go(() => setTimeout(() => editBudget(true), 0))}>
             <Wallet className="size-3.5 text-muted" /> {budget === null ? "Set budget…" : "Change budget…"}

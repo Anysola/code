@@ -46,3 +46,19 @@ test("a usage event moves its pack forward only", () => {
   assert.equal(withPackUse(packs, { id: "zzz", tokens: 1, usedTokens: 1 }), packs, "unknown pack")
   assert.equal(withPackUse(packs, null), packs)
 })
+
+test("a free account sees packs only; other plans see everything", async () => {
+  const { isFree, limitsView } = await import("../src/tokens.ts")
+  const pack = { id: "p", models: [], tokens: 100, usedTokens: 10, expiresAt: null }
+  const spent = { ...pack, usedTokens: 100 }
+  assert.equal(isFree("free"), true)
+  assert.equal(isFree("Free "), true)
+  assert.equal(isFree("pro"), false)
+  assert.equal(isFree(null), false)
+  assert.deepEqual(limitsView({ plan: "free", packs: [pack] }), { windows: false, resets: false, event: false, needsPack: false })
+  assert.deepEqual(limitsView({ plan: "free", packs: [] }), { windows: false, resets: false, event: false, needsPack: true })
+  assert.equal(limitsView({ plan: "free", packs: [spent] }).needsPack, true)
+  assert.deepEqual(limitsView({ plan: "pro", packs: [pack] }), { windows: true, resets: true, event: true, needsPack: false })
+  assert.equal(limitsView({ plan: "team", packs: [] }).needsPack, false)
+  assert.equal(limitsView({ plan: null, packs: [] }).windows, true)
+})

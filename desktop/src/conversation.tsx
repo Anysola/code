@@ -20,7 +20,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react"
 
 import type { Account, Queued, SessionRow } from "./bridge"
-import { atBudget, raiseTo, useUsage } from "./budget"
+import { atBudget, raiseTo, useUsage, useWindows } from "./budget"
 import { askDiscard, dismissForkNote, useChrome } from "./chrome"
 import {
   backgroundStop,
@@ -49,7 +49,7 @@ import {
   worktreeToFolder,
   type Open,
 } from "./store"
-import { hasPackLeft } from "./tokens"
+import { hasPackLeft, limitsView } from "./tokens"
 import { btn, Mark, resetsIn, Spinner, TitleBar, Tooltip, useEscape } from "./ui"
 
 // ---------------------------------------------------------------------------
@@ -84,6 +84,8 @@ type Signed = Extract<Account, { expired: false }>
 /** The window that refuses requests now: from the account, or from the turn that just hit it. */
 export function useBlocked(open: Open): { scope: "five_hour" | "weekly"; resets: string | null } | null {
   const account = useStore((s) => (s.account && !s.account.expired ? (s.account as Signed) : null))
+  // A free account has no windows: nothing here is a window's doing, whatever a turn's error says.
+  if (account && !limitsView(account).windows) return null
   const hit = open.status.kind === "failed" && open.status.errorKind === "limit"
   // The account is read again after a failure and after a reset is used: once it is known, it
   // decides. The failed turn only stands in while it isn't (it would keep the box shut for good).
@@ -114,6 +116,7 @@ export function Banner({ open }: { open: Open }) {
   const [redeeming, setRedeeming] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const usage = useUsage(open.sessionId)
+  const windows = useWindows()
   const status = open.status
   if (blocked) {
     const saved = account?.bank.find((r) => r.scope === "both" || (r.scope === "five_hour" && blocked.scope === "five_hour"))
@@ -182,7 +185,7 @@ export function Banner({ open }: { open: Open }) {
         Your sign-in has ended. Your sessions are kept.
       </Strip>
     )
-  if (atBudget(usage) && open.sessionId) {
+  if (windows && atBudget(usage) && open.sessionId) {
     const { directory, sessionId } = open
     const raise = raiseTo(usage)
     return (

@@ -73,7 +73,7 @@ import {
   TitleBar,
   Tooltip,
 } from "./ui"
-import { formatTokens, leftLine, packLow, packPercent, tokensLeft } from "./tokens"
+import { formatTokens, GIFT_URL, leftLine, limitsView, NEEDS_PACK, packLow, packPercent, PLANS_URL, tokensLeft } from "./tokens"
 import { BranchName, worktreeTrouble } from "./worktree"
 
 /** A session's folder as the window names it: the app's own folder is "No project". */
@@ -704,7 +704,9 @@ function AccountRow() {
     close()
     openExternal(url)
   }
-  const meters = account.fiveHour || account.weekly || account.packs.length > 0
+  const view = limitsView(account)
+  const windows = view.windows && !!(account.fiveHour || account.weekly)
+  const meters = windows || account.packs.length > 0
   return (
     <div className="px-2 pt-1 pb-3">
       <div className="relative">
@@ -715,7 +717,7 @@ function AccountRow() {
           className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-default/60 focus-visible:status-focused-field"
         >
           <span className="min-w-0 flex-1 truncate">{account.plan ? `${capitalize(account.plan)} plan` : "Anysola"}</span>
-          {meters && (
+          {windows && (
             <span
               // A short window: the meters fold into this row so the session list keeps its room.
               className="text-2xs hidden shrink-0 text-muted tabular-nums [@media(max-height:720px)]:inline"
@@ -778,15 +780,29 @@ function AccountRow() {
           </MenuItem>
         </Popover>
       </div>
-      {!account.included && <p className="text-dense px-2 pb-1 text-warning">This plan doesn’t include Anysola Code.</p>}
+      {view.needsPack ? (
+        <div className="flex flex-col gap-1.5 px-2 pt-1 pb-2 [@media(max-height:720px)]:hidden">
+          <p className="text-dense text-muted">{NEEDS_PACK}</p>
+          <span className="flex gap-3 text-2xs">
+            <button onClick={link(PLANS_URL)} className="underline underline-offset-2 hover:text-foreground">
+              See plans
+            </button>
+            <button onClick={link(GIFT_URL)} className="underline underline-offset-2 hover:text-foreground">
+              Redeem a code
+            </button>
+          </span>
+        </div>
+      ) : !account.included ? (
+        <p className="text-dense px-2 pb-1 text-warning">This plan doesn’t include Anysola Code.</p>
+      ) : null}
       {meters && (
         <button
           onClick={() => go("usage")}
           aria-label="Usage and limits"
           className="flex w-full flex-col gap-2 rounded-lg px-2 pt-1 pb-2 text-left hover:bg-default/60 focus-visible:status-focused-field [@media(max-height:720px)]:hidden"
         >
-          <WindowMeter label="5-hour" window={account.fiveHour} />
-          <WindowMeter label="Weekly" window={account.weekly} />
+          {view.windows && <WindowMeter label="5-hour" window={account.fiveHour} />}
+          {view.windows && <WindowMeter label="Weekly" window={account.weekly} />}
           {account.packs.map((p) => (
             <PackMeter key={p.id} pack={p} />
           ))}
