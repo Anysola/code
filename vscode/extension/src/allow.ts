@@ -39,14 +39,14 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 /**
  * Why the page's invoke is refused, or null. A command the page does not use is refused even when the host has it
  * (the page is not trusted with the whole desktop surface), and a prompt always works in the window's folder:
- * `place` is absent or "folder", never a worktree.
+ * `place` must be exactly "folder" (the host reads a missing place as a new worktree, so absent is refused too).
  */
 export function refusal(cmd: string, args: Record<string, unknown>): string | null {
   if (!PAGE_INVOKES.has(cmd)) return "Not available here."
   if (cmd === "prompt" || cmd === "run_command") {
     const request = args.request
     if (!isObject(request)) return "Bad arguments."
-    if (request.place !== undefined && request.place !== null && request.place !== "folder") return "Not available here."
+    if (request.place !== "folder") return "Not available here."
   }
   return null
 }
