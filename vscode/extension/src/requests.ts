@@ -71,15 +71,10 @@ export async function handleHostRequest(r: HostRequest): Promise<HostAnswer> {
         else await vscode.commands.executeCommand("vscode.open", uri)
         return ok(null)
       }
-      case "notify": {
-        // The editor already shows what is on screen: only a window out of focus needs telling.
-        if (!vscode.window.state.focused) {
-          const title = text(a.title) ?? "Anysola Code"
-          const body = text(a.body)
-          void vscode.window.showInformationMessage(body ? `${title}: ${body}` : title)
-        }
+      case "notify":
+        // The agent's own notifications (a finished turn, an approval asked) are not shown: the extension tells about
+        // a finished session once, from its own `done` handling, which obeys `anysola.notifyWhenDone`.
         return ok(null)
-      }
     }
   } catch (e) {
     return err(e instanceof Error ? e.message : String(e))

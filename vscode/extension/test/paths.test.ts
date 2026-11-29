@@ -29,7 +29,7 @@ test("inside", () => {
 })
 
 test("sensitive names", () => {
-  for (const n of [".env", ".env.local", "a/server.pem", "k.key", "id_rsa", "id_ed25519.pub", "c.p12", ".npmrc", ".netrc", "credentials.json", "secrets.yml", "secret.txt"])
+  for (const n of [".env", ".env.local", "a/server.pem", "k.key", "id_rsa", "id_ed25519.pub", "c.p12", ".npmrc", ".netrc", "credentials.json", "secrets.yml", "secret.txt", ".envrc", "a/.git-credentials", ".pgpass", ".pypirc", "h/.kube/config", "kubeconfig", "app.jks", "release.keystore", "terraform.tfvars", "prod.auto.tfvars", "terraform.tfstate", "terraform.tfstate.backup", "h/.docker/config.json", "service-account.json", "service-account-prod.json", "service_account_key.json", "id_ecdsa_sk"])
     assert.ok(isSensitive(n), n)
-  for (const n of ["environment.ts", "keyboard.ts", "a/readme.md", "monkey.keys"]) assert.ok(!isSensitive(n), n)
+  for (const n of ["environment.ts", "keyboard.ts", "a/readme.md", "monkey.keys", ".envrc.md", "config", "a/config.json", "tfvars.md", "docker/config.json", "service.json", "a/.kube/notes"]) assert.ok(!isSensitive(n), n)
 })

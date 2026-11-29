@@ -26,13 +26,24 @@ export function inside(folder: string, file: string): boolean {
 
 /** Files that must not go to the model on their own: keys, tokens, credentials. */
 export function isSensitive(file: string): boolean {
-  const name = (normalize(file).split("/").pop() ?? "").toLowerCase()
+  const parts = normalize(file).toLowerCase().split("/")
+  const name = parts.pop() ?? ""
+  const dir = parts.pop() ?? ""
   return (
-    /^\.env(\.|$)/.test(name) ||
-    /\.(pem|key|p12|pfx)$/.test(name) ||
+    /^\.env(\.|rc$|$)/.test(name) ||
+    /\.(pem|key|p12|pfx|jks|keystore)$/.test(name) ||
     /^id_(rsa|ed25519|ecdsa|dsa)/.test(name) ||
     name === ".npmrc" ||
     name === ".netrc" ||
+    name === ".git-credentials" ||
+    name === ".pgpass" ||
+    name === ".pypirc" ||
+    name === "kubeconfig" ||
+    (dir === ".kube" && name === "config") ||
+    (dir === ".docker" && name === "config.json") ||
+    /\.tfvars$/.test(name) ||
+    /\.tfstate(\.|$)/.test(name) ||
+    /^service[-_]account.*\.json$/.test(name) ||
     /^credentials/.test(name) ||
     /^secrets?(\.|$)/.test(name)
   )
