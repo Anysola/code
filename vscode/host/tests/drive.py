@@ -460,6 +460,33 @@ def serve_part(binary, require_selftest):
         tail_a = [m["payload"]["data"] for m in ev_a][-len(common):] if common else []
         check("... in the same order", common == tail_a, (len(common), len(tail_a)))
 
+        # Events the shim adds after a command that changes what every window shows.
+        a.drain(0.3), b.drain(0.3)
+        reply, _, _ = a.invoke("delete_all_sessions", {})
+        got_a = [m for m in a.drain(1.0) if m.get("event") == "sessionsChanged"]
+        got_b = [m for m in b.drain(0.5) if m.get("event") == "sessionsChanged"]
+        check("delete_all_sessions: sessionsChanged reaches every client", "ok" in reply and len(got_a) == 1 and len(got_b) == 1, (reply, got_a, got_b))
+        reply, _, _ = a.invoke("rename_session", {"sessionId": "ses_none", "title": "  "})
+        stray = [m for m in a.drain(0.5) + b.drain(0.2) if m.get("event") == "sessionsChanged"]
+        check("a failed rename_session sends no sessionsChanged", "err" in reply and not stray, (reply, stray))
+        reply, _, _ = a.invoke("logout")
+        got_a = [m for m in a.drain(1.0) if m.get("event") == "authChanged"]
+        got_b = [m for m in b.drain(0.5) if m.get("event") == "authChanged"]
+        check("logout: authChanged reaches every client", "ok" in reply and len(got_a) == 1 and len(got_b) == 1, (reply, got_a, got_b))
+        reply, _, _ = a.invoke("login_wait")
+        stray = [m for m in a.drain(0.5) + b.drain(0.2) if m.get("event") == "authChanged"]
+        check("a cancelled/absent sign-in sends no authChanged", reply.get("ok") == {"signedIn": False} and not stray, (reply, stray))
+
+        # One answer over the client limit: that command gets an error, the connection stays.
+        with open(os.path.join(data, "AGENTS.md"), "wb") as big:
+            big.write(b"a" * (65 * 1024 * 1024))
+        reply, _, _ = a.invoke("personal_instructions", timeout=60)
+        check("an answer over the client limit is an err, not a disconnect", reply.get("err") == "The answer was too large.", str(reply)[:200])
+        os.truncate(os.path.join(data, "AGENTS.md"), 0)
+        reply, _, _ = a.invoke("about")
+        check("... and the client is still served", reply.get("ok", {}).get("version") == version, reply)
+        b.drain(0.5)
+
         # A host request goes to the client whose invoke runs.
         b.send({"id": 900, "cmd": "notify_test"})
         req = b.get(10)

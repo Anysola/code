@@ -184,6 +184,15 @@ impl AppHandle {
     /// One line to every client, in the same order for all.
     pub fn broadcast(&self, message: &Value) {
         if let Ok(line) = serde_json::to_string(message) {
+            // One line the queue can never hold: dropped (and logged), not a reason to
+            // disconnect every window.
+            if line.len() + 1 > QUEUE_LIMIT {
+                eprintln!(
+                    "host: an event of {} bytes is too large to send",
+                    line.len()
+                );
+                return;
+            }
             let registry = self.registry();
             for client in registry.clients.values() {
                 client.push(line.clone());
@@ -193,7 +202,21 @@ impl AppHandle {
 
     /// One line to one client.
     fn send_to(&self, client: u64, message: &Value) {
-        if let Ok(line) = serde_json::to_string(message) {
+        if let Ok(mut line) = serde_json::to_string(message) {
+            // A single answer that could never fit in the queue is refused to that command, not
+            // paid for with the client's connection (and its other windows' work).
+            if line.len() + 1 > QUEUE_LIMIT {
+                eprintln!(
+                    "host: an answer of {} bytes is too large to send",
+                    line.len()
+                );
+                match message.get("id") {
+                    Some(id) => {
+                        line = json!({"id": id, "err": "The answer was too large."}).to_string()
+                    }
+                    None => return,
+                }
+            }
             if let Some(client) = self.registry().clients.get(&client) {
                 client.push(line);
             }
@@ -386,6 +409,7 @@ impl AppHandle {
         let id = message.get("id").cloned().unwrap_or(Value::Null);
         let args = message.get("args").cloned().unwrap_or(Value::Null);
         let command = command.to_string();
+        let command_name = command.clone();
         let handle = self.clone();
         // A terminal belongs to the client that opened it.
         let terminal_id = args.get("id").and_then(Value::as_str).map(str::to_string);
@@ -439,8 +463,27 @@ impl AppHandle {
                 }
             };
             handle.send_to(client, &reply);
+            // After the answer, so the invoking window sees its result first. Every window
+            // (this one too) re-reads what changed.
+            if reply.get("err").is_none() {
+                if let Some(event) = changed_event(&command_name, &reply) {
+                    handle.broadcast(&json!({"event": event}));
+                }
+            }
         };
         async_runtime::runtime().spawn(scoped(Some(client), work));
+    }
+}
+
+/// The event every client gets after a command that changed what all windows show: the
+/// sessions' names or existence, or who is signed in (PROTOCOL.md). A sign-in that was
+/// cancelled (`signedIn: false`) changed nothing.
+fn changed_event(command: &str, reply: &Value) -> Option<&'static str> {
+    match command {
+        "rename_session" | "delete_session" | "delete_all_sessions" => Some("sessionsChanged"),
+        "logout" => Some("authChanged"),
+        "login_wait" => (reply["ok"]["signedIn"] == json!(true)).then_some("authChanged"),
+        _ => None,
     }
 }
 
