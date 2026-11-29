@@ -247,8 +247,8 @@ button.usage:hover { text-decoration: underline; }
 .mention[aria-selected="true"] { outline: 1px solid var(--vscode-contrastActiveBorder, transparent); outline-offset: -1px; }
 .menu-item:focus-visible, .compose-box:focus-within, .field:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 :focus-visible { outline-color: var(--vscode-focusBorder); }
-/* a diff line is told by its sign as well as its colour */
-.dl .mark { opacity: 1; font-weight: 600; }
-.dl { border-left: 2px solid transparent; }
-.dl.ins { border-left-color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-contrastActiveBorder, currentColor)); }
-.dl.del { border-left-color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-contrastActiveBorder, currentColor)); }
+/* a diff line is told by its sign as well as its colour (high contrast themes only: VS Code puts these classes on the body) */
+body.vscode-high-contrast .dl .mark, body.vscode-high-contrast-light .dl .mark { opacity: 1; font-weight: 600; }
+body.vscode-high-contrast .dl, body.vscode-high-contrast-light .dl { border-left: 2px solid transparent; }
+body.vscode-high-contrast .dl.ins, body.vscode-high-contrast-light .dl.ins { border-left-color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-contrastActiveBorder, currentColor)); }
+body.vscode-high-contrast .dl.del, body.vscode-high-contrast-light .dl.del { border-left-color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-contrastActiveBorder, currentColor)); }

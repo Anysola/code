@@ -8,7 +8,8 @@ branch.
 
 - **VS Code: what you type stays:** `Alt+K` adds the selection where the cursor is instead of replacing the
   message being written; a message that could not be sent comes back only into an empty box (otherwise a note
-  offers it), also after the chat was hidden; a queued message's "Edit" no longer wipes the box.
+  offers it, and "Restore" puts it in front of what you typed since) while the chat is open; a queued message's
+  "Edit" no longer wipes the box. A restored side-bar chat no longer takes the cursor when VS Code starts.
 - **VS Code: the chat says why it can't send:** at a limit (with the reset time and "Use a saved reset"), without a
   plan or Code pack ("Redeem a code"), with a model the plan lacks ("Choose another model"), offline ("Retry") or
   signed out; the message box warns when a Code pack runs low.
@@ -22,7 +23,9 @@ branch.
   chat with `Ctrl+Shift+Q` (Linux keeps `Ctrl+Esc`). The Marketplace page now names the right minimum VS Code
   version (1.106) and the plan needed (Pro, Team or a Code pack).
 - **VS Code: one "finished" notification:** the agent's own notification no longer shows beside the extension's;
-  `anysola.notifyWhenDone` decides, and "Open" goes to the session.
+  `anysola.notifyWhenDone` decides, and "Open" goes to the session. A session that waits for your answer (a
+  permission, a question, a form, a trust card) while VS Code is in the background now shows a notification of
+  its own; the new `anysola.notifyWhenWaiting` (on by default) turns it off.
 - **VS Code: windows agree:** renaming or deleting sessions, and signing in or out, in one window updates the
   others (the Sessions view, the chat) at once; the views say why they are empty (no folder, agent starting or
   stopped, signed out) and show an error instead of an empty list.
