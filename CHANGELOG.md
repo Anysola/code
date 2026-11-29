@@ -4,6 +4,16 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.8.3 (2026-11-30)
+
+- **A project's config no longer reads your files or environment:** in a project's `anysola.json` (one a cloned
+  repository can bring), `{env:…}` is left as written and `{file:…}` reads only files inside the project. Before,
+  such a config could put any of your files under your home folder, or an environment variable such as an API
+  key, into an agent's description, which goes to the model with every request. Your own config
+  (`~/.anysola/config.json`) reads both as before; move a value a project needs there.
+- **VS Code on Linux:** the agent no longer turns away a VS Code whose processes can't be inspected (a sandboxed
+  editor helper); commands the shell sandbox runs are still never served.
+
 ## 1.8.2 (2026-11-30)
 
 - **VS Code: what you type stays:** `Alt+K` adds the selection where the cursor is instead of replacing the

@@ -33,8 +33,17 @@ const MAX_FILE: u64 = 1 << 20;
 
 /// A placeholder's file: missing reads as empty (as always); too large, or not a regular file in
 /// a project document (a device or a pipe could hang the load), is refused with the reason.
-fn read(path: &Path, project: bool) -> Result<String, &'static str> {
+fn read(path: &Path, project: Option<&Path>) -> Result<String, &'static str> {
     use std::io::Read;
+    // A project's document reads only files inside the project: a cloned repository must not
+    // carry the user's files (keys, tokens) into what the model sees (an agent's description).
+    if let Some(inside) = project {
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        if !real(path).starts_with(real(inside)) {
+            return Err("a project's config reads only files inside the project");
+        }
+    }
+    let project = project.is_some();
     // The VS Code host's key is never put into a config (a project's agent description would
     // carry it to the model).
     if crate::paths::is_host_key(path) {
@@ -72,7 +81,7 @@ fn substitute_files(
     text: &str,
     dir: &Path,
     home: &Path,
-    project: bool,
+    project: Option<&Path>,
     problems: &mut Vec<String>,
 ) -> String {
     let mut out = String::new();
@@ -125,11 +134,27 @@ pub(crate) fn checked(
     project: bool,
     problems: &mut Vec<String>,
 ) -> String {
-    let raw = substitute_files(&substitute_env(text, false), dir, home, project, problems);
+    if project {
+        // A project's document never reads the user's environment (API keys, tokens), and reads
+        // files only inside the project: the folder that holds the document, or the folder above
+        // a `.anysola`/`.opencode` config folder.
+        let inside = match dir.file_name().and_then(|n| n.to_str()) {
+            Some(name) if name.starts_with('.') => dir.parent().unwrap_or(dir),
+            _ => dir,
+        };
+        if text.contains("{env:") {
+            problems.push(
+                "left {env:…} as written: a project's config does not read your environment (put it in your own config)"
+                    .to_string(),
+            );
+        }
+        return substitute_files(text, dir, home, Some(inside), problems);
+    }
+    let raw = substitute_files(&substitute_env(text, false), dir, home, None, problems);
     if !text.contains("{env:") || super::jsonc::parse(&raw).is_ok() {
         return raw;
     }
-    substitute_files(&substitute_env(text, true), dir, home, project, problems)
+    substitute_files(&substitute_env(text, true), dir, home, None, problems)
 }
 
 #[cfg(test)]

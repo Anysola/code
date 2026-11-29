@@ -126,7 +126,42 @@ mod imp {
         let Some(pid) = stream.peer_cred().ok().and_then(|c| c.pid()) else {
             return false;
         };
-        ns(&pid.to_string()).is_some_and(|theirs| theirs == ours)
+        match ns(&pid.to_string()) {
+            Some(theirs) => theirs == ours,
+            // A process that is not dumpable can't be read (an editor's sandboxed helper may be
+            // one). Every sandboxed command is a descendant of this host (bwrap runs under it and
+            // its pid namespace dies with it), so an unreadable peer is served only when it is not.
+            None => !descends_from_us(pid),
+        }
+    }
+
+    /// Whether `pid` is this process or one of its descendants, by the parent chain in
+    /// `/proc/<pid>/stat` (readable for any process). Unknown counts as a descendant (refused).
+    #[cfg(target_os = "linux")]
+    fn descends_from_us(pid: i32) -> bool {
+        let us = std::process::id() as i32;
+        let mut at = pid;
+        for _ in 0..256 {
+            if at == us {
+                return true;
+            }
+            if at <= 1 {
+                return false;
+            }
+            let Ok(stat) = std::fs::read_to_string(format!("/proc/{at}/stat")) else {
+                return true;
+            };
+            // `pid (comm) state ppid ...`: the name may hold spaces and parentheses.
+            let Some(ppid) = stat
+                .rsplit_once(')')
+                .and_then(|(_, rest)| rest.split_whitespace().nth(1))
+                .and_then(|p| p.parse::<i32>().ok())
+            else {
+                return true;
+            };
+            at = ppid;
+        }
+        true
     }
 
     #[cfg(not(target_os = "linux"))]

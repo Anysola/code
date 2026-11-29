@@ -414,6 +414,24 @@ def serve_part(binary, require_selftest):
         plain = subprocess.run([sys.executable, "-c", probe, info["endpoint"]], capture_output=True, text=True, timeout=30)
         check("a client in the host's own namespace gets a challenge (the probe works)", "CHALLENGE" in plain.stdout,
               (plain.stdout, plain.stderr[-300:]))
+        # A peer that is not dumpable can't have its namespace read: served when it is not the host's
+        # descendant (an editor's helper), refused when it is (what a sandboxed command would be).
+        nodump = ("import ctypes;ctypes.CDLL(None).prctl(4,0,0,0,0)\n" + probe)
+        other = subprocess.run([sys.executable, "-c", nodump, info["endpoint"]], capture_output=True, text=True, timeout=30)
+        check("a non-dumpable client that is not the host's child is served", "CHALLENGE" in other.stdout,
+              (other.stdout, other.stderr[-300:]))
+        child = connect(info)
+        child.get(10)
+        script = os.path.join(work, "nodump-probe.py")
+        open(script, "w").write(nodump)
+        reply, _, _ = child.invoke("terminal_open", {"directory": work, "cols": 120, "rows": 24}, timeout=30)
+        tid = reply.get("ok", {}).get("id") if isinstance(reply.get("ok"), dict) else None
+        child.invoke("terminal_write", {"id": tid, "data": "%s %s %s\r" % (sys.executable, script, info["endpoint"])})
+        seen = read_terminal_text(child, tid, 10)
+        check("a non-dumpable client that is the host's descendant is refused", "NOTHING" in seen and "CHALLENGE" not in seen,
+              seen[-300:])
+        child.invoke("terminal_close", {"id": tid})
+        hangup(child)
         userns = subprocess.run(["unshare", "-Urm", "true"], capture_output=True)
         if userns.returncode == 0:
             other = subprocess.run(["unshare", "-Urm", sys.executable, "-c", probe, info["endpoint"]],

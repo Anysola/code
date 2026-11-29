@@ -573,7 +573,8 @@ fn a_project_file_placeholder_never_reads_a_device() {
         config
             .warnings
             .iter()
-            .any(|w| w.contains("{file:/dev/zero}") && w.contains("not a regular file")),
+            // Outside the project, so refused before it is even opened (1.8.3).
+            .any(|w| w.contains("{file:/dev/zero}") && w.contains("only files inside the project")),
         "{:?}",
         config.warnings
     );
