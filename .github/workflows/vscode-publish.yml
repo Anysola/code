@@ -1,0 +1,51 @@
+# Publishes a released version's VS Code extension (the three .vsix of its GitHub release) to the stores again:
+# for a store that failed or was skipped when the release ran (a token set or renewed later). A version already in
+# a store is left as it is. Runs only from main, in the `release` environment that holds VSCE_PAT and OVSX_PAT.
+
+name: vscode-publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Released version, for example 1.8.0"
+        required: true
+      store:
+        description: "Which store"
+        type: choice
+        options: [both, marketplace, openvsx]
+        default: both
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    environment: release
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - name: The release's packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern '*.vsix' --dir vscode
+          ls -la vscode
+          test "$(ls vscode/*.vsix | wc -l)" -eq 3
+      - name: Marketplace
+        if: inputs.store != 'openvsx'
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx --yes @vscode/vsce@4.1.1 publish --skip-duplicate --packagePath vscode/*.vsix
+      - name: Open VSX
+        if: inputs.store != 'marketplace'
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          set -euo pipefail
+          npx --yes ovsx@1.4.0 create-namespace anysola 2>&1 | tee ns.log || grep -qi "already exists" ns.log
+          npx --yes ovsx@1.4.0 publish --skip-duplicate --packagePath vscode/*.vsix

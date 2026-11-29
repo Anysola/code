@@ -248,14 +248,14 @@ jobs:
           ls -la vscode
           test "$(ls vscode/*.vsix | wc -l)" -eq 3
           if [ -n "$VSCE_PAT" ]; then
-            npx --yes @vscode/vsce@4.1.1 publish --packagePath vscode/*.vsix
+            npx --yes @vscode/vsce@4.1.1 publish --skip-duplicate --packagePath vscode/*.vsix
           else
             echo "::warning::VSCE_PAT is not set: the Marketplace was skipped"
           fi
           if [ -n "$OVSX_PAT" ]; then
             # The namespace is made once; later runs find it there.
             npx --yes ovsx@1.4.0 create-namespace anysola 2>&1 | tee ns.log || grep -qi "already exists" ns.log
-            npx --yes ovsx@1.4.0 publish --packagePath vscode/*.vsix
+            npx --yes ovsx@1.4.0 publish --skip-duplicate --packagePath vscode/*.vsix
           else
             echo "::warning::OVSX_PAT is not set: Open VSX was skipped"
           fi
