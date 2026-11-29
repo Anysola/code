@@ -2,7 +2,7 @@
   "name": "anysola-code",
   "publisher": "anysola",
   "displayName": "Anysola Code",
-  "description": "Anysola Code, the coding agent, in VS Code.",
+  "description": "Anysola Code, the coding agent, in VS Code: chat, sessions and MCP servers. Needs an Anysola account with a Pro or Team plan or a Code pack.",
   "version": "0.0.0",
   "license": "MIT",
   "icon": "icon.png",
@@ -79,7 +79,7 @@
       },
       {
         "command": "anysola.restartHost",
-        "title": "Restart",
+        "title": "Reconnect to the Agent",
         "category": "Anysola Code"
       },
       {
@@ -180,7 +180,8 @@
         "command": "anysola.open",
         "key": "ctrl+escape",
         "mac": "cmd+escape",
-        "when": "!terminalFocus"
+        "when": "!terminalFocus",
+        "win": "ctrl+shift+q"
       },
       {
         "command": "anysola.addSelection",
@@ -409,10 +410,47 @@
     "viewsWelcome": [
       {
         "view": "anysola.sessions",
-        "contents": "No sessions in this folder yet.\n[New session](command:anysola.newSession)"
+        "when": "!anysola.hasFolder",
+        "contents": "Open a folder to start a session with Anysola Code.\n[Open Folder](command:workbench.action.files.openFolder)"
+      },
+      {
+        "view": "anysola.sessions",
+        "when": "anysola.hasFolder && anysola.hostState == 'starting'",
+        "contents": "Starting the agent."
+      },
+      {
+        "view": "anysola.sessions",
+        "when": "anysola.hasFolder && anysola.hostState == 'crashed'",
+        "contents": "The agent is not running.\n[Reconnect](command:anysola.restartHost)\n[Show Log](command:anysola.showLog)"
+      },
+      {
+        "view": "anysola.sessions",
+        "when": "anysola.hasFolder && anysola.hostState == 'ready' && anysola.signedOut",
+        "contents": "You are signed out. Open the chat to sign in.\n[Open Anysola Code](command:anysola.open)"
+      },
+      {
+        "view": "anysola.sessions",
+        "when": "anysola.hasFolder && anysola.hostState == 'ready' && !anysola.signedOut",
+        "contents": "No sessions in this folder yet.\n[New Session](command:anysola.newSession)"
       },
       {
         "view": "anysola.mcp",
+        "when": "!anysola.hasFolder",
+        "contents": "Open a folder to see its MCP servers."
+      },
+      {
+        "view": "anysola.mcp",
+        "when": "anysola.hasFolder && anysola.hostState == 'starting'",
+        "contents": "Starting the agent."
+      },
+      {
+        "view": "anysola.mcp",
+        "when": "anysola.hasFolder && anysola.hostState == 'crashed'",
+        "contents": "The agent is not running.\n[Reconnect](command:anysola.restartHost)\n[Show Log](command:anysola.showLog)"
+      },
+      {
+        "view": "anysola.mcp",
+        "when": "anysola.hasFolder && anysola.hostState == 'ready'",
         "contents": "No MCP servers are set up.\n[Add Server](command:anysola.openConfig)"
       }
     ],
@@ -490,5 +528,13 @@
     "@vscode/vsce": "4.1.1",
     "esbuild": "0.28.2",
     "typescript": "7.0.2"
-  }
+  },
+  "keywords": [
+    "ai",
+    "coding agent",
+    "agent",
+    "chat",
+    "mcp",
+    "anysola"
+  ]
 }

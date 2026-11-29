@@ -9,6 +9,8 @@ export interface Api {
   /** Starts the host if it is not running (the first real use). */
   ensure(): void
   confirm(message: string, action: string, detail?: string): Promise<boolean>
+  /** Shows (or, with undefined, clears) a line above the rows: why the list could not be read. */
+  report(message: string | undefined): void
 }
 
 type Status = "connected" | "pending" | "disabled" | "failed" | "needs_auth" | "waiting"
@@ -114,6 +116,12 @@ export class McpTree implements vscode.TreeDataProvider<Server>, vscode.Disposab
     return this.rows
   }
 
+  clear(): void {
+    this.rows = []
+    this.api.report(undefined)
+    this.emitter.fire()
+  }
+
   refreshSoon(): void {
     if (!this.asked) return
     clearTimeout(this.timer)
@@ -124,8 +132,11 @@ export class McpTree implements vscode.TreeDataProvider<Server>, vscode.Disposab
     const directory = this.api.folder()
     if (!directory) return
     this.api.invoke("mcp_list", { directory }).then(
-      (list) => this.set(list),
-      () => undefined
+      (list) => {
+        this.api.report(undefined)
+        this.set(list)
+      },
+      (e) => this.api.report(`Could not read the MCP servers: ${e instanceof Error ? e.message : isObject(e) && "value" in e ? String(e.value) : String(e)}`)
     )
   }
 

@@ -11,6 +11,7 @@ import { DiffView, type DiffAsk } from "./diffview.ts"
 import type { PatchFile } from "./patch.ts"
 import { inside, isSensitive, samePath } from "./paths.ts"
 import { McpTree } from "./mcp.ts"
+import { refusal } from "./allow.ts"
 
 // The only webview is the chat panel (vscode/panel): the `anysola.chat` view in the secondary side bar, and the
 // same page in an editor tab. Everything else (settings, config, MCP servers, saved permissions, data) is VS Code's own UI.
@@ -29,8 +30,10 @@ let context: vscode.ExtensionContext
 const surfaces = new Set<Holder>()
 /** Pages that said hello and are showing (can take `context` and `mention`); a hidden page is gone and says hello again. */
 const listening = new Set<Holder>()
-/** Messages for the chat page that was not loaded yet: it takes them with its hello. */
-const toChatLater: unknown[] = []
+/** Messages for a chat page that is not showing: it takes them with its next hello. */
+const queued = new WeakMap<Holder, unknown[]>()
+/** Messages sent while no chat page was showing at all: the side bar view, which is then opened, takes them with its hello. */
+const toViewLater: unknown[] = []
 let sessionsTree: SessionsTree
 let mcpTree: McpTree
 const activatedAt = Date.now()
@@ -39,6 +42,8 @@ let lastNative: Holder | null = null
 let diffs: DiffView
 const gate = new RestartGate(60_000)
 let statusItem: vscode.StatusBarItem
+let sessionsView: vscode.TreeView<unknown>
+let mcpView: vscode.TreeView<unknown>
 
 export function activate(ctx: vscode.ExtensionContext): void {
   context = ctx
@@ -49,8 +54,11 @@ export function activate(ctx: vscode.ExtensionContext): void {
   statusItem.text = "Anysola"
   statusItem.tooltip = "Open Anysola Code"
   statusItem.command = "anysola.open"
-  statusItem.show()
   ctx.subscriptions.push(statusItem)
+  setContext("anysola.hostState", state)
+  setContext("anysola.signedOut", false)
+  folderChanged()
+  ctx.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(folderChanged))
 
   diffs = new DiffView(async (directory, requestId, reply) => {
     if (!host) throw new Error("Anysola Code is not running.")
@@ -64,13 +72,18 @@ export function activate(ctx: vscode.ExtensionContext): void {
     folder: workspaceFolder,
     ensure: startHost,
     confirm,
+    report: (message) => {
+      mcpView.message = message
+    },
   })
   const treeView = vscode.window.createTreeView("anysola.sessions", { treeDataProvider: sessionsTree })
+  sessionsView = treeView
+  mcpView = vscode.window.createTreeView("anysola.mcp", { treeDataProvider: mcpTree })
   ctx.subscriptions.push(
     treeView,
     sessionsTree,
     mcpTree,
-    vscode.window.createTreeView("anysola.mcp", { treeDataProvider: mcpTree }),
+    mcpView,
     // The activity bar icon opens the chat in the secondary side bar, as a click on a session does.
     // Not at startup, when VS Code only restores a side bar that was open.
     treeView.onDidChangeVisibility((e) => {
@@ -89,7 +102,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
   // registered command, so none may carry an invoke or a prompt in.
   ctx.subscriptions.push(
     vscode.window.registerWebviewViewProvider(CHAT_VIEW, { resolveWebviewView: (view) => setup(view) }),
-    vscode.commands.registerCommand("anysola.open", () => void vscode.commands.executeCommand(`${CHAT_VIEW}.focus`)),
+    vscode.commands.registerCommand("anysola.open", () => void sendToChat(null)),
     vscode.commands.registerCommand("anysola.openNewWindow", () => createPanel()),
     vscode.commands.registerCommand("anysola.addSelection", () => void addSelection()),
     vscode.commands.registerCommand("anysola.newSession", () => void sendToChat({ t: "newSession" })),
@@ -140,6 +153,41 @@ function setState(next: State, message?: string): void {
   state = next
   stateMessage = message
   broadcast({ t: "host", state, ...(message ? { message } : {}) })
+  void vscode.commands.executeCommand("setContext", "anysola.hostState", next)
+  if (next !== "ready") {
+    // What the trees showed came from an agent that is gone: their welcome text says what is wrong.
+    sessionsTree.clear()
+    mcpTree.clear()
+  }
+}
+
+/** Context keys the views' welcome texts (package.json `viewsWelcome`) switch on. */
+function setContext(key: string, value: unknown): void {
+  void vscode.commands.executeCommand("setContext", key, value)
+}
+
+/** A folder opened or closed in this window: the status item, the welcome texts, the trees. */
+function folderChanged(): void {
+  const folder = workspaceFolder()
+  setContext("anysola.hasFolder", !!folder)
+  if (folder) statusItem.show()
+  else statusItem.hide()
+  if (sessionsTree) {
+    sessionsTree.refresh()
+    mcpTree.refresh()
+  }
+}
+
+/** Is anyone signed in: the welcome text of a signed-out window says so. Unknown (agent not running) is not "signed out". */
+async function checkAuth(): Promise<void> {
+  const h = host
+  if (!h || state !== "ready") return
+  try {
+    const r = await h.invoke("auth_status", {})
+    if (host === h) setContext("anysola.signedOut", isObject(r) && r.signedIn === false)
+  } catch {
+    // The trees show their own errors; the sign-in state stays as it was.
+  }
 }
 
 function hostBinary(): string {
@@ -181,6 +229,9 @@ function startHost(): void {
     onEvent: (event, payload) => {
       if (host !== mine) return
       broadcast({ t: "event", event, payload })
+      // Two events the host adds after a command (PROTOCOL.md): the pages re-read themselves, the tree and sign-in state here.
+      if (event === "sessionsChanged") return sessionsTree.refresh()
+      if (event === "authChanged") return void checkAuth()
       diffs.onEvent(event, payload)
       sessionsTree.onEvent(payload)
       onCore(payload)
@@ -205,6 +256,7 @@ function startHost(): void {
       setState("ready")
       sessionsTree.refresh()
       mcpTree.refresh()
+      void checkAuth()
     },
     () => {}
   )
@@ -306,7 +358,9 @@ async function onMessage(panel: Holder, m: unknown): Promise<void> {
       listening.add(panel)
       void panel.webview.postMessage(settingsMessage())
       void panel.webview.postMessage(contextMessage())
-      for (const queued of toChatLater.splice(0)) void panel.webview.postMessage(queued)
+      for (const message of [...(queued.get(panel) ?? []), ...("reveal" in panel ? [] : toViewLater)]) void panel.webview.postMessage(message)
+      queued.delete(panel)
+      if (!("reveal" in panel)) toViewLater.length = 0
       return
     case "cmd":
       if (typeof m.name === "string" && Object.hasOwn(PAGE_COMMANDS, m.name)) void vscode.commands.executeCommand(PAGE_COMMANDS[m.name]!)
@@ -332,8 +386,9 @@ async function onMessage(panel: Holder, m: unknown): Promise<void> {
       if (m.args !== undefined && m.args !== null && !isObject(m.args)) return reply(m.id, { err: "Bad arguments." })
       const id = m.id
       const args = (m.args ?? {}) as Record<string, unknown>
-      // The chat has no terminal: a page never opens a shell.
-      if (m.cmd.startsWith("terminal_")) return reply(id, { err: "Not available here." })
+      // Only what the page calls (allow.ts): it never opens a shell, a worktree or the host's other settings.
+      const refused = refusal(m.cmd, args)
+      if (refused) return reply(id, { err: refused })
       try {
         const own = await intercept(m.cmd, args)
         if (own) return reply(id, own)
@@ -458,7 +513,7 @@ function onCore(payload: unknown): void {
 /** Tells the chat pages that sessions went away or changed: they read the list again and leave a removed one. */
 function sessionsChanged(removed?: string[] | "all"): void {
   toNative({ t: "sessions", ...(removed ? { removed } : {}) })
-  sessionsTree.refresh()
+  // The tree follows the host's own `sessionsChanged` event, which every window gets.
 }
 
 async function renameSession(arg: unknown): Promise<void> {
@@ -603,21 +658,27 @@ async function addSelection(): Promise<void> {
 }
 
 /**
- * Brings the chat up (the page the user used last, else the side bar view) and hands it a message. A page that
- * is hidden is not loaded (its message would be lost): the message waits and goes with its hello.
+ * Brings the chat up (the page the user used last, else the side bar view), hands it a message (none: only
+ * focus) and tells it to put the cursor in its message box (`{t:"focus"}`). A page that is hidden is not
+ * loaded (its message would be lost): the message waits for that page and goes with its hello.
  */
 async function sendToChat(message: unknown): Promise<void> {
+  const messages = message === null ? [FOCUS] : [message, FOCUS]
   const target = lastNative && listening.has(lastNative) ? lastNative : [...listening][0]
   if (target?.visible) {
     if ("reveal" in target) target.reveal(undefined, false)
     else await vscode.commands.executeCommand(`${CHAT_VIEW}.focus`)
-    void target.webview.postMessage(message)
+    for (const m of messages) void target.webview.postMessage(m)
     return
   }
-  toChatLater.push(message)
+  // No page is showing (or one is just going): the message waits for the one that will show.
+  const later = target ? (queued.get(target) ?? queued.set(target, []).get(target)!) : toViewLater
+  for (const m of messages) if (m !== FOCUS || later[later.length - 1] !== FOCUS) later.push(m)
   if (target && "reveal" in target) target.reveal(undefined, false)
   else await vscode.commands.executeCommand(`${CHAT_VIEW}.focus`)
 }
+
+const FOCUS = { t: "focus" }
 
 // ---------------------------------------------------------------- the sessions of this folder
 
@@ -639,6 +700,12 @@ class SessionsTree implements vscode.TreeDataProvider<Row>, vscode.Disposable {
   row(arg: unknown): Row | undefined {
     const id = isObject(arg) ? arg.id : undefined
     return typeof id === "string" ? this.rows.find((r) => r.id === id) : undefined
+  }
+
+  clear(): void {
+    this.rows = []
+    sessionsView.message = undefined
+    this.emitter.fire()
   }
 
   titleOf(id: string): string | undefined {
@@ -697,9 +764,13 @@ class SessionsTree implements vscode.TreeDataProvider<Row>, vscode.Disposable {
           .map((r) => ({ id: r.id as string, title: typeof r.title === "string" ? r.title : "", updated: typeof r.updated === "number" ? r.updated : 0, directory: r.directory as string }))
           .sort((a, b) => b.updated - a.updated)
         for (const r of this.rows) this.known.set(r.id, r.title)
+        sessionsView.message = undefined
         this.emitter.fire()
       },
-      () => undefined
+      (e) => {
+        // Said in the view, not swallowed: an empty list would read as "no sessions".
+        sessionsView.message = `Could not read the sessions: ${e instanceof InvokeError ? String(e.value) : e instanceof Error ? e.message : String(e)}`
+      }
     )
   }
 
