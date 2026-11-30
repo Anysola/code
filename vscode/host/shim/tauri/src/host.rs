@@ -29,6 +29,14 @@ use crate::{
     WindowEvent,
 };
 
+/// How `request_first` treats one answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rank {
+    Win,
+    Hold,
+    Ignore,
+}
+
 /// A client whose queue holds more than this is dropped: it does not read.
 const QUEUE_LIMIT: usize = 64 * 1024 * 1024;
 const HELLO_WAIT: Duration = Duration::from_secs(5);
@@ -257,6 +265,75 @@ impl AppHandle {
             .unwrap_or_else(|e| e.into_inner())
             .insert(id, (client, Box::new(done)));
         registry.clients[&client].push(line);
+    }
+
+    /// Asks EVERY live client the same thing. `rank` sorts each `ok` answer: `Win` is returned at
+    /// once, `Hold` is kept until every client has answered or `limit` has passed (a later `Win` beats
+    /// it; the first held one is returned only when EVERY client has answered), `Ignore` (and an
+    /// error, or a client that left) counts for nothing. `None` when nothing was held or won, and
+    /// at the deadline while any client still owes an answer: silence is never an answer. What
+    /// still waits at the end, or when this future is dropped (a cancelled tool call), is removed
+    /// from `waiting`, so nothing stays there. No client: `None` at once.
+    pub async fn request_first(
+        &self,
+        kind: &str,
+        args: Value,
+        limit: Duration,
+        rank: impl Fn(&Value) -> Rank,
+    ) -> Option<Value> {
+        /// Takes the request ids out of `waiting` however the future ends.
+        struct Forget<'a>(&'a Inner, Vec<u64>);
+        impl Drop for Forget<'_> {
+            fn drop(&mut self) {
+                let mut waiting = self.0.waiting.lock().unwrap_or_else(|e| e.into_inner());
+                for id in &self.1 {
+                    waiting.remove(id);
+                }
+            }
+        }
+        let (answers, mut received) = tokio::sync::mpsc::unbounded_channel::<Answer>();
+        let mut forget = Forget(&self.inner, Vec::new());
+        {
+            let registry = self.registry();
+            let mut waiting = self.inner.waiting.lock().unwrap_or_else(|e| e.into_inner());
+            for (client, entry) in registry.clients.iter().filter(|(_, c)| c.live()) {
+                let id = self.inner.next_request.fetch_add(1, Ordering::Relaxed) + 1;
+                let line = json!({"req": id, "kind": kind, "args": &args}).to_string();
+                let answers = answers.clone();
+                waiting.insert(
+                    id,
+                    (
+                        *client,
+                        Box::new(move |answer| {
+                            let _ = answers.send(answer);
+                        }),
+                    ),
+                );
+                forget.1.push(id);
+                entry.push(line);
+            }
+        }
+        // Only the waiting entries hold senders now: when the last is gone, `recv` ends.
+        drop(answers);
+        let deadline = tokio::time::Instant::now() + limit;
+        let mut held = None;
+        loop {
+            match tokio::time::timeout_at(deadline, received.recv()).await {
+                // Every client answered (the channel closed): a held answer stands.
+                Ok(None) => return held,
+                // Some client still owes an answer at the deadline: nothing is trusted, a held
+                // Clean included (that window may have had problems).
+                Err(_) => return None,
+                Ok(Some(Ok(value))) => match rank(&value) {
+                    Rank::Win => return Some(value),
+                    Rank::Hold => {
+                        held.get_or_insert(value);
+                    }
+                    Rank::Ignore => {}
+                },
+                Ok(Some(Err(_))) => {}
+            }
+        }
     }
 
     /// `request`, as a future.
@@ -744,6 +821,11 @@ impl App {
             }
         }
         let handle = self.handle.clone();
+        // VS Code's own Problems come before the language servers after the agent's edits (in
+        // `--stdio` too, so the protocol tests can drive it).
+        anysola_core::editor::set_editor_diagnostics(Arc::new(crate::editor::Editor(
+            handle.clone(),
+        )));
         #[cfg(all(debug_assertions, unix))]
         selftest();
         watch_signals(&handle);
@@ -905,4 +987,227 @@ fn selftest() {
         stdio::data_dir().display(),
         child.map(|s| s.success())
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A handle with no endpoint, and a way to play the windows.
+    fn handle() -> AppHandle {
+        let (exit, _) = std::sync::mpsc::channel();
+        AppHandle {
+            inner: Arc::new(Inner {
+                states: Mutex::new(HashMap::new()),
+                handlers: OnceLock::new(),
+                registry: Mutex::new(Registry::default()),
+                latest: AtomicU64::new(0),
+                waiting: Mutex::new(HashMap::new()),
+                next_request: AtomicU64::new(0),
+                exit,
+                terminals: Mutex::new(HashMap::new()),
+            }),
+        }
+    }
+
+    fn connect(handle: &AppHandle) -> (u64, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        let (out, lines) = tokio::sync::mpsc::unbounded_channel();
+        let mut registry = handle.registry();
+        registry.next += 1;
+        let id = registry.next;
+        registry.clients.insert(
+            id,
+            Client {
+                out,
+                queued: Arc::new(AtomicUsize::new(0)),
+                kill: CancellationToken::new(),
+            },
+        );
+        (id, lines)
+    }
+
+    fn req_id(line: &str) -> (u64, Value) {
+        let request: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(request["kind"], "diagnostics");
+        (request["req"].as_u64().unwrap(), request["args"].clone())
+    }
+
+    fn answer(handle: &AppHandle, client: u64, id: u64, ok: Value) {
+        handle.line(client, &json!({"re": id, "ok": ok}).to_string());
+    }
+
+    fn nothing_waits(handle: &AppHandle) {
+        assert!(
+            handle.inner.waiting.lock().unwrap().is_empty(),
+            "BREAK: a waiting entry leaked"
+        );
+    }
+
+    fn wins(value: &Value) -> Rank {
+        match value.get("diagnostics").and_then(Value::as_array) {
+            Some(list) if list.is_empty() => Rank::Hold,
+            Some(_) => Rank::Win,
+            None => Rank::Ignore,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_first_answer_that_is_not_unknown_wins() {
+        let handle = handle();
+        let (a, mut a_lines) = connect(&handle);
+        let (b, mut b_lines) = connect(&handle);
+        let asking = handle.clone();
+        let task = tokio::spawn(async move {
+            asking
+                .request_first(
+                    "diagnostics",
+                    json!({"path": "/w/a.ts"}),
+                    Duration::from_secs(5),
+                    wins,
+                )
+                .await
+        });
+        let (a_id, args) = req_id(&a_lines.recv().await.unwrap());
+        assert_eq!(args["path"], "/w/a.ts");
+        let (b_id, _) = req_id(&b_lines.recv().await.unwrap());
+        // The window that does not own the file says `unknown`; the other one answers.
+        answer(&handle, a, a_id, Value::Null);
+        answer(&handle, b, b_id, json!({"diagnostics": []}));
+        assert_eq!(task.await.unwrap(), Some(json!({"diagnostics": []})));
+        nothing_waits(&handle);
+    }
+
+    #[tokio::test]
+    async fn a_clean_waits_for_the_others_and_problems_beat_it() {
+        let handle = handle();
+        let (a, mut a_lines) = connect(&handle);
+        let (b, mut b_lines) = connect(&handle);
+        let asking = handle.clone();
+        let task = tokio::spawn(async move {
+            asking
+                .request_first("diagnostics", json!({}), Duration::from_secs(5), wins)
+                .await
+        });
+        let (a_id, _) = req_id(&a_lines.recv().await.unwrap());
+        let (b_id, _) = req_id(&b_lines.recv().await.unwrap());
+        answer(&handle, a, a_id, json!({"diagnostics": []}));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            !task.is_finished(),
+            "BREAK: a Clean decided before the other window answered"
+        );
+        answer(&handle, b, b_id, json!({"diagnostics": [{"x": 1}]}));
+        assert_eq!(
+            task.await.unwrap(),
+            Some(json!({"diagnostics": [{"x": 1}]}))
+        );
+        nothing_waits(&handle);
+    }
+
+    #[tokio::test]
+    async fn a_held_clean_stands_only_when_every_window_answered() {
+        let handle = handle();
+        let (a, mut a_lines) = connect(&handle);
+        let (b, mut b_lines) = connect(&handle);
+        let asking = handle.clone();
+        let task = tokio::spawn(async move {
+            asking
+                .request_first("diagnostics", json!({}), Duration::from_secs(5), wins)
+                .await
+        });
+        let (a_id, _) = req_id(&a_lines.recv().await.unwrap());
+        let (b_id, _) = req_id(&b_lines.recv().await.unwrap());
+        answer(&handle, a, a_id, json!({"diagnostics": []}));
+        answer(&handle, b, b_id, Value::Null);
+        assert_eq!(task.await.unwrap(), Some(json!({"diagnostics": []})));
+        nothing_waits(&handle);
+        // A window that never answers: at the deadline nothing is trusted, the Clean included.
+        let (c, mut c_lines) = connect(&handle);
+        let (_d, mut d_lines) = connect(&handle);
+        let asking = handle.clone();
+        let task = tokio::spawn(async move {
+            asking
+                .request_first("diagnostics", json!({}), Duration::from_millis(200), wins)
+                .await
+        });
+        let (c_id, _) = req_id(&c_lines.recv().await.unwrap());
+        req_id(&d_lines.recv().await.unwrap());
+        answer(&handle, c, c_id, json!({"diagnostics": []}));
+        assert_eq!(task.await.unwrap(), None);
+        nothing_waits(&handle);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_request_removes_its_waiting_entries() {
+        let handle = handle();
+        let (_a, mut a_lines) = connect(&handle);
+        let asking = handle.clone();
+        let task = tokio::spawn(async move {
+            asking
+                .request_first("diagnostics", json!({}), Duration::from_secs(30), wins)
+                .await
+        });
+        req_id(&a_lines.recv().await.unwrap());
+        assert_eq!(handle.inner.waiting.lock().unwrap().len(), 1);
+        // Stop: the tool future is dropped.
+        task.abort();
+        let _ = task.await;
+        nothing_waits(&handle);
+    }
+
+    #[tokio::test]
+    async fn all_unknown_errors_and_junk_give_none() {
+        let handle = handle();
+        let (a, mut a_lines) = connect(&handle);
+        let (b, mut b_lines) = connect(&handle);
+        let asking = handle.clone();
+        let task = tokio::spawn(async move {
+            asking
+                .request_first("diagnostics", json!({}), Duration::from_secs(5), wins)
+                .await
+        });
+        let (a_id, _) = req_id(&a_lines.recv().await.unwrap());
+        let (b_id, _) = req_id(&b_lines.recv().await.unwrap());
+        answer(&handle, a, a_id, json!("junk"));
+        handle.line(b, &json!({"re": b_id, "err": "nope"}).to_string());
+        assert_eq!(task.await.unwrap(), None);
+        nothing_waits(&handle);
+    }
+
+    #[tokio::test]
+    async fn a_window_that_never_answers_times_out_without_a_leak() {
+        let handle = handle();
+        let (_, mut lines) = connect(&handle);
+        let started = Instant::now();
+        let found = handle
+            .request_first("diagnostics", json!({}), Duration::from_millis(150), wins)
+            .await;
+        assert_eq!(found, None);
+        assert!(started.elapsed() < Duration::from_secs(3));
+        nothing_waits(&handle);
+        // The late answer is ignored.
+        let (id, _) = req_id(&lines.recv().await.unwrap());
+        answer(&handle, 1, id, json!({"diagnostics": []}));
+        nothing_waits(&handle);
+    }
+
+    #[tokio::test]
+    async fn no_window_or_a_window_that_leaves_is_none_at_once() {
+        let handle = handle();
+        let found = handle
+            .request_first("diagnostics", json!({}), Duration::from_secs(5), wins)
+            .await;
+        assert_eq!(found, None);
+        let (client, mut lines) = connect(&handle);
+        let asking = handle.clone();
+        let task = tokio::spawn(async move {
+            asking
+                .request_first("diagnostics", json!({}), Duration::from_secs(5), wins)
+                .await
+        });
+        req_id(&lines.recv().await.unwrap());
+        handle.disconnect(client);
+        assert_eq!(task.await.unwrap(), None);
+        nothing_waits(&handle);
+    }
 }

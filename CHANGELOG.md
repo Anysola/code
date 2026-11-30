@@ -4,6 +4,17 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.8.5
+
+VS Code only: the desktop app is not updated to this version.
+
+- **VS Code: Problems after edits:** when the agent edits a file you have open, it sees the errors and warnings VS
+  Code shows for it, from your own language extensions; a language server on `PATH` is no longer needed for that. The
+  agent never opens a file to check it.
+- **Diagnostics text:** a diagnostic's message or file name can no longer add lines of its own to what the agent
+  sees (line separators and control characters are cut or flattened).
+- **Marketplace page:** screenshots, a dark banner and an issues link.
+
 ## 1.8.4 (2026-11-30)
 
 VS Code only: the desktop app is unchanged.

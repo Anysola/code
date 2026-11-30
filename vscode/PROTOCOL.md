@@ -49,7 +49,7 @@
 - Results go only to the client that invoked (ids are per client). Events go to every connected client, in production
   order. Host requests go to the client whose invoke is running (also from the tasks and blocking calls it started);
   if that is not known, to the client that sent the latest message; with no client the request fails at once.
-  A client that leaves fails its pending requests. A client whose unsent queue passes 64 MiB is disconnected (it does not read). One answer that alone
+  (Exception: `diagnostics` goes to every client, below.) A client that leaves fails its pending requests. A client whose unsent queue passes 64 MiB is disconnected (it does not read). One answer that alone
   would not fit (a line of 64 MiB or more) is not sent: that invoke gets `{"id", "err": "The answer was too large."}` and the
   connection stays; an event that large is dropped and logged.
 - A client's disconnect never stops the host's work for other clients (turns go on). Terminals are per client: the
@@ -88,6 +88,42 @@
   - `opener.path` `{path, reveal: bool}` -> `ok`: null (reveal = show in OS file manager; else open in VS Code).
   - `notify` `{title, body}` -> `ok`: null. The extension does NOT show it: the agent's own notifications duplicated the
     extension's and ignored `anysola.notifyWhenDone`. The one notification is the extension's (see the end of this file).
+  - `diagnostics` `{path, sha256, length}` -> `ok`: `null` (unknown) | `{diagnostics: [{line, col, severity, message, source?}]}`.
+    After the agent's `edit`/`write` of a file inside the folder it works in (and with `"lsp"` not `false`), the host asks
+    VS Code what it shows as Problems for it; when VS Code has none to show or cannot say, the agent's own language-server path
+    runs. `path` is the file's real path (a Windows host may send `\\?\C:\...`; the extension strips it), `sha256` the hex SHA-256
+    of the written text's UTF-8 bytes (no byte-order mark), `length` its length in UTF-16 code units (what
+    `TextDocument.getText().length` counts); the text itself is never sent. The request goes to EVERY connected client at
+    once (a tool call inside a turn does not reliably carry the client that started it). A valid `{diagnostics: [...]}` with
+    items (Problems) wins at once. Answers of `null`, an error, anything else, or from a client that left count for nothing;
+    when nothing wins the answer is unknown. (The host would hold an empty list, "clean", until EVERY window has answered and
+    return nothing at the deadline while one still owes an answer; the extension never sends one, see below.) A window answers
+    `null` at once when it does not own the file. The host stops waiting after 4 s; silence is unknown, never "clean" (its
+    waiting entries are removed, also when the request is cancelled). Items are `line`/`col` 1-based, `severity` `"error"` |
+    `"warning"`, `message`, optional `source`; malformed items are dropped, at most 200 items and 2000 characters of a message
+    are read (the agent's block adds its own caps and escaping, and cuts a message at its first line break, as for a language
+    server), and a non-empty list with no valid item is not trusted.
+    The extension answers `null` unless: the path is absolute, contains no backslash (off Windows), is not a notebook
+    (`.ipynb`) and is not sensitive either as given or by its realpath; its realpath lies inside one of this window's
+    `file:` folders (both sides resolved with `fs.realpathSync.native`, verbatim prefixes removed, case-insensitive on
+    Windows) and is not itself the folder; and a document VS Code ALREADY HAS LOADED (`workspace.textDocuments`, `file:`
+    scheme) has that real path. Nothing is opened (no `openTextDocument`, no editor, nothing shown), and nothing is re-spelled
+    after it is resolved: the loaded document's own `uri` is used for `getDiagnostics` and for matching update events. Then
+    the document must not be dirty and its text must match `length` and `sha256` within 1.5 s (VS Code reloads a clean
+    document after the file event), and a diagnostics update for it must arrive AFTER the match. The extension subscribes
+    before it checks, and collects updates until its learned wait for this kind of file (language, in a tab or not) has passed
+    since the match (twice the slowest of the last 8 times-to-quiet, i.e. the last update seen, plus 300 ms, 0.8 to 2.5 s; 2.5 s
+    with no history), extended by 300 ms per new update (at most 5 times), so a fast provider's empty list never decides
+    before a slower provider's. A kind that never produced an update and missed twice in a row is answered `null` at once,
+    except on every 10th request, which waits for real. Only then it reads `languages.getDiagnostics(doc.uri)`, keeps Error and
+    Warning only, and checks again that the document is unchanged and clean. **The extension answers only Problems or `null`:
+    no Errors or Warnings after the wait is `null`, never an empty list.** A slow provider's error can land after the wait, so
+    "none yet" is not "clean", and `null` keeps the language-server fallback running (for the model the two look the same:
+    no block). After answering, the extension keeps listening for that document's updates until 2.5 s from the match (one
+    passive listener per document; a newer request replaces it; it never delays an answer) and records the time to the last
+    update, so the learned wait grows when a slower provider exists and the next edit's wait covers it. The whole request is capped at 3.5 s. A miss, a
+    timeout or a skip only ever gives `null`. Limit: VS Code's diagnostics carry no document version, so a slow provider's
+    update for an EARLIER edit can still count as the update for this one.
   - `exit` `{code}` -> no answer needed; sent to EVERY client; the host runs its exit path and exits (from
     `AppHandle::exit`/`restart`, e.g. the desktop's `quit`).
 

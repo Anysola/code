@@ -222,6 +222,9 @@ jobs:
           ANYSOLA_HOST_BIN: ../host/target/debug/anysola-code-host${{ runner.os == 'Windows' && '.exe' || '' }}
           ANYSOLA_REQUIRE_REAL_HOST: "1"
         run: node --test test/real-host.test.ts
+      - name: Extension diagnostics logic (both OS: real paths, Windows prefixes)
+        working-directory: vscode/extension
+        run: node --test test/diagnostics.test.ts
       - name: Extension (package)
         if: runner.os == 'Linux'
         run: bash vscode/extension/scripts/package.sh linux-arm64 vscode/host/target/debug/anysola-code-host

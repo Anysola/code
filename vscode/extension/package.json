@@ -6,11 +6,19 @@
   "version": "0.0.0",
   "license": "MIT",
   "icon": "icon.png",
+  "galleryBanner": {
+    "color": "#14120b",
+    "theme": "dark"
+  },
   "repository": {
     "type": "git",
-    "url": "https://github.com/Anysola/code"
+    "url": "https://github.com/Anysola/code",
+    "directory": "vscode/extension"
   },
   "homepage": "https://www.anysola.com",
+  "bugs": {
+    "url": "https://github.com/Anysola/code/issues"
+  },
   "categories": [
     "AI",
     "Chat"

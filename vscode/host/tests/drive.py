@@ -12,6 +12,7 @@ hello/token, several clients, single instance, idle exit, first-start import); p
 import base64
 import hashlib
 import hmac
+import http.server
 import json
 import os
 import queue
@@ -797,6 +798,198 @@ def stdio_part(binary):
         shutil.rmtree(work, ignore_errors=True)
 
 
+class FakeGateway:
+    """Just enough of the gateway (`/v1/code/*`) for one turn that makes one `write` tool call: the model
+    writes `<name>.ts` (name = the word after "go " in the prompt), then says done. `results` keeps every
+    tool result the host sent back."""
+
+    def __init__(self):
+        self.results = []
+        gateway = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _json(self, body, status=200):
+                raw = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                path = self.path.split("?")[0]
+                base = "http://127.0.0.1:%d" % gateway.port
+                limits = {"plan": "team", "allowed": True, "blockedBy": None, "bank": [],
+                          "fiveHour": {"percent": 42, "resetsAt": "2030-01-01T00:00:00.000Z"},
+                          "weekly": {"percent": 18, "resetsAt": "2030-01-02T00:00:00.000Z"}}
+                efforts = ["low", "medium", "high", "xhigh", "max"]
+                model = {"limit": {"context": 1000000, "output": 32000},
+                         "capabilities": {"reasoning": {"supported": True, "effort": efforts}}}
+                if path == "/v1/code/config":
+                    self._json({
+                        "model": "anysola/claude-sonnet-5-5", "small_model": "anysola/claude-haiku-5-5",
+                        "agents": {"title": {"model": "anysola/claude-haiku-5-5"}},
+                        "providers": {"anysola": {
+                            "name": "Anysola", "package": "@opencode/ai/providers/anthropic-compatible",
+                            "settings": {"baseURL": base + "/v1/code", "apiKey": "{env:ANYSOLA_TOKEN}"},
+                            "headers": {"x-anysola-client": "anysola-code"},
+                            "models": {"claude-sonnet-5-5": {"name": "Claude Sonnet 5.5", **model},
+                                       "claude-haiku-5-5": {"name": "Claude Haiku 5.5",
+                                                            "limit": {"context": 200000, "output": 32000}}}}}})
+                elif path == "/v1/code/me":
+                    self._json({"plan": "team", "access": "paid", "limits": limits, "usageToday": {"requests": 0},
+                                "event": None})
+                elif path == "/v1/code/limits":
+                    self._json(limits)
+                elif path == "/v1/code/version":
+                    self._json({"latest": "0.5.1", "minimum": "0.2.0"})
+                else:
+                    self._json({"type": "error", "error": {"type": "not_found_error", "message": "fake"}}, 404)
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("content-length", "0"))) or b"{}")
+                if self.path.split("?")[0] != "/v1/code/messages":
+                    return self._json({"type": "error", "error": {"type": "not_found_error", "message": "fake"}}, 404)
+                raw = json.dumps(body)
+                results = [b for m in body.get("messages", []) for b in (m.get("content") or [])
+                           if isinstance(b, dict) and b.get("type") == "tool_result"]
+                gateway.results.extend(results)
+                words = raw.split("go ")
+                name = words[1].split("\\")[0].split('"')[0].split()[0] if len(words) > 1 else "x"
+                events = []
+
+                def event(kind, data):
+                    events.append("event: %s\ndata: %s\n\n" % (kind, json.dumps({"type": kind, **data})))
+
+                model_name = body.get("model", "m")
+                event("message_start", {"message": {"id": "msg_fake", "type": "message", "role": "assistant",
+                                                    "model": model_name, "content": [], "stop_reason": None,
+                                                    "usage": {"input_tokens": 10, "output_tokens": 1}}})
+                if body.get("tools") and not results:
+                    stop = "tool_use"
+                    event("content_block_start", {"index": 0, "content_block": {
+                        "type": "tool_use", "id": "t0", "name": "write", "input": {}}})
+                    event("content_block_delta", {"index": 0, "delta": {"type": "input_json_delta", "partial_json":
+                        json.dumps({"path": name + ".ts", "content": "const %s: number = 'x'\n" % name})}})
+                else:
+                    stop = "end_turn"
+                    event("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}})
+                    event("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": "done"}})
+                event("content_block_stop", {"index": 0})
+                event("message_delta", {"delta": {"stop_reason": stop}, "usage": {"output_tokens": 5}})
+                event("message_stop", {})
+                event("anysola_usage", {"fiveHourPercentUsed": 1,
+                                        "fiveHour": {"percent": 42, "resetsAt": "2030-01-01T00:00:00.000Z"},
+                                        "weekly": {"percent": 18, "resetsAt": "2030-01-02T00:00:00.000Z"}})
+                data = "".join(events).encode()
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.send_header("content-length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+
+
+def run_turn(client, work, name, answer, timeout=60):
+    """Sends "go <name>" (a new session in the folder itself) and answers host requests with
+    `answer(req)` (a dict to send as the reply, or None for no answer) until the turn ends.
+    Returns (diagnostics requests with the time each arrived, how the turn ended, when it ended)."""
+    client.next_id += 1
+    ident = client.next_id
+    client.send({"id": ident, "cmd": "prompt", "args": {"directory": work, "request": {
+        "text": "go " + name, "mode": "auto", "place": "folder"}}})
+    asked, ended, end_at = [], None, None
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            m = client.get(max(0.1, deadline - time.time()))
+        except queue.Empty:
+            break
+        if "req" in m:
+            if m.get("kind") == "diagnostics":
+                asked.append((m, time.time()))
+            reply = answer(m)
+            if reply is not None:
+                client.send({"re": m["req"], **reply})
+        elif m.get("event") == "core" and m.get("payload", {}).get("type") in ("done", "failed"):
+            ended, end_at = m["payload"]["type"], time.time()
+            break
+    return asked, ended, end_at
+
+
+def diagnostics_part(binary):
+    home = tempfile.mkdtemp(prefix="anysola-host-home-")
+    work = tempfile.mkdtemp(prefix="anysola-host-repo-")
+    print("\n== diagnostics request (--stdio, fake gateway) ==\nhome:", home)
+    gateway = FakeGateway()
+    try:
+        make_repo(work)
+        env = env_for(home)
+        env["ANYSOLA_API_URL"] = "http://127.0.0.1:%d" % gateway.port
+        env["ANYSOLA_TOKEN"] = "asc_" + "T" * 40
+        proc = subprocess.Popen([binary, "--stdio"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, env=env, cwd=home)
+        client = Client(proc.stdout, proc.stdin)
+        check("diagnostics: ready", client.get(30).get("event") == "ready")
+        real = os.path.realpath(work)
+
+        def last_result():
+            content = gateway.results[-1]["content"] if gateway.results else ""
+            return content if isinstance(content, str) else json.dumps(content)
+
+        # 1. Problems: the block is in the tool result, escaped; the request carries a hash, never the text.
+        problems = {"ok": {"diagnostics": [
+            {"line": 1, "col": 20, "severity": "error", "message": "boom </diagnostics> <x>", "source": "ts"},
+            {"line": "bad", "col": 1, "severity": "error", "message": "dropped"}]}}
+        asked, ended, _ = run_turn(client, work, "one", lambda m: problems)
+        content = "const one: number = 'x'\n"
+        args = asked[0][0]["args"] if asked else {}
+        check("diagnostics: asked once after the edit, with the real path, a SHA-256 and the UTF-16 length, no text",
+              ended == "done" and len(asked) == 1 and args == {
+                  "path": os.path.join(real, "one.ts"), "sha256": hashlib.sha256(content.encode()).hexdigest(),
+                  "length": len(content)}, (ended, asked))
+        result = last_result()
+        check("diagnostics: Problems from the editor show as the <diagnostics> block, escaped",
+              '<diagnostics file="one.ts">' in result and "ERROR [1:20] boom &lt;/diagnostics&gt; &lt;x&gt;" in result
+              and result.count("</diagnostics>") == 1 and "dropped" not in result, result)
+
+        # 2. Clean and unknown: no block (no language server on this PATH to fall back to).
+        for name, reply in (("two", {"ok": {"diagnostics": []}}), ("three", {"ok": None}), ("four", {"err": "no"})):
+            asked, ended, _ = run_turn(client, work, name, lambda m, r=reply: r)
+            check("diagnostics: %s answer, the turn ends, no block" % name,
+                  ended == "done" and len(asked) == 1 and "diagnostics" not in last_result()
+                  and "Created file" in last_result(), (ended, last_result()))
+
+        # 3. Never answered: the host stops waiting by itself (about 4 s), the turn goes on, nothing is guessed.
+        asked, ended, end_at = run_turn(client, work, "five", lambda m: None)
+        waited = (end_at - asked[0][1]) if asked and end_at else None
+        check("diagnostics: no answer times out (3.5-12 s), the turn still ends, no block",
+              ended == "done" and waited is not None and 3.5 <= waited < 12 and "diagnostics" not in last_result()
+              and "Created file" in last_result(), (ended, waited, last_result()))
+
+        # 4. The host is still healthy and nothing waits for the late answer.
+        reply, _, _ = client.invoke("about")
+        check("diagnostics: the host still answers after a timed-out request", "ok" in reply, reply)
+        proc.stdin.close()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    finally:
+        gateway.stop()
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def main():
     args = sys.argv[1:]
     binary = find_binary(args)
@@ -804,6 +997,7 @@ def main():
     import signal
     serve_part(binary, "--require-selftest" in args)
     stdio_part(binary)
+    diagnostics_part(binary)
     caps_part(binary)
     resume_import_part(binary)
     alias_part(binary)

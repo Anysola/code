@@ -1,8 +1,10 @@
 import * as path from "node:path"
-import { statSync } from "node:fs"
+import { realpathSync, statSync } from "node:fs"
 
 import * as vscode from "vscode"
 
+import { answerDiagnostics, type Facade } from "./diagnostics.ts"
+import { samePath } from "./paths.ts"
 import type { HostAnswer, HostRequest } from "./host.ts"
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
@@ -71,6 +73,9 @@ export async function handleHostRequest(r: HostRequest): Promise<HostAnswer> {
         else await vscode.commands.executeCommand("vscode.open", uri)
         return ok(null)
       }
+      case "diagnostics":
+        // What VS Code shows as Problems for a file the agent wrote; null = cannot say (PROTOCOL.md).
+        return ok((await answerDiagnostics(a, editorFacade())).ok)
       case "notify":
         // The agent's own notifications (a finished turn, an approval asked) are not shown: the extension tells about
         // a finished session once, from its own `done` handling, which obeys `anysola.notifyWhenDone`.
@@ -80,6 +85,57 @@ export async function handleHostRequest(r: HostRequest): Promise<HostAnswer> {
     return err(e instanceof Error ? e.message : String(e))
   }
   return err(`unknown request: ${r.kind}`)
+}
+
+/** VS Code's side of the `diagnostics` logic: this window's local folders, documents and Problems. Shows nothing. */
+function editorFacade(): Facade {
+  return {
+    windows: process.platform === "win32",
+    folders: () => (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === "file").map((f) => f.uri.fsPath),
+    realpath: (p) => {
+      try {
+        return realpathSync.native(p)
+      } catch {
+        return undefined
+      }
+    },
+    loaded: () =>
+      vscode.workspace.textDocuments
+        .filter((d) => d.uri.scheme === "file")
+        .map((d) => ({
+          uri: d.uri,
+          fsPath: d.uri.fsPath,
+          get isDirty() {
+            return d.isDirty
+          },
+          get isClosed() {
+            return d.isClosed
+          },
+          languageId: d.languageId,
+          getText: () => d.getText(),
+        })),
+    onTextChange: (listener) => vscode.workspace.onDidChangeTextDocument((e) => listener(e.document.uri.fsPath)),
+    onDiagnostics: (listener) =>
+      vscode.languages.onDidChangeDiagnostics((e) => listener(e.uris.filter((u) => u.scheme === "file").map((u) => u.fsPath))),
+    inTab: (p) => {
+      const same = (uri: vscode.Uri) => uri.scheme === "file" && samePath(uri.fsPath, p)
+      return vscode.window.tabGroups.all.some((g) =>
+        g.tabs.some(
+          (t) =>
+            (t.input instanceof vscode.TabInputText && same(t.input.uri)) ||
+            (t.input instanceof vscode.TabInputTextDiff && same(t.input.modified)),
+        ),
+      )
+    },
+    diagnostics: (doc) =>
+      vscode.languages.getDiagnostics(doc.uri as vscode.Uri).map((d) => ({
+        severity: d.severity,
+        line: d.range.start.line,
+        character: d.range.start.character,
+        message: d.message,
+        source: d.source,
+      })),
+  }
 }
 
 function isDirectory(p: string): boolean {

@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 pub mod async_runtime;
+mod editor;
 mod endpoint;
 mod host;
 mod stdio;
@@ -21,7 +22,7 @@ use std::sync::{Mutex, OnceLock};
 use serde::Serialize;
 
 pub use anysola_host_tauri_macros::{command, generate_context, generate_handler};
-pub use host::{App, AppHandle, Builder, RunEvent};
+pub use host::{App, AppHandle, Builder, Rank, RunEvent};
 
 pub type Result<T> = std::result::Result<T, Error>;
 

@@ -36,4 +36,8 @@ if [ -n "${ANYSOLA_VERSION:-}" ]; then
   npm version "$ANYSOLA_VERSION" --no-git-tag-version --allow-same-version >/dev/null
 fi
 
-npx vsce package --target "$target" --no-dependencies
+# README images and links live in the repo (readme/ is not packaged): vsce would point them at the repo root, so say
+# where this folder is, at the tag being packaged when there is one.
+ref="${ANYSOLA_VERSION:+v$ANYSOLA_VERSION}"
+base="https://github.com/Anysola/code/raw/${ref:-HEAD}/vscode/extension"
+npx vsce package --target "$target" --no-dependencies --baseImagesUrl "$base" --baseContentUrl "https://github.com/Anysola/code/blob/${ref:-HEAD}/vscode/extension"

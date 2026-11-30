@@ -135,7 +135,9 @@ pub(crate) async fn format(
     Some(file.text)
 }
 
-/// Runs LSP diagnostics on a written file inside the session's working root if LSP is enabled
+/// Diagnostics for a written file: the editor's own when the host registered one
+/// ([`crate::editor`]), else (or when it cannot say) the LSP ones. LSP runs on a written file
+/// inside the session's working root if LSP is enabled
 /// (`"lsp"` is not `false`), a matching language server is installed on `PATH`, and the user
 /// approved `TrustKind::Lsp` for this project (including that server). Files outside
 /// `ctx.worktree` (including symlinks leading outside) are never diagnosed, so approving one
@@ -146,7 +148,6 @@ pub(crate) async fn diagnose(
     resource: &str,
     text: &str,
 ) -> Option<String> {
-    let lsp = ctx.host.lsp()?;
     let real_path = crate::config::real_path(path);
     let real_root = crate::config::real_path(&ctx.worktree);
     if !real_path.starts_with(&real_root) {
@@ -156,6 +157,18 @@ pub(crate) async fn diagnose(
     if !crate::lsp::enabled(&config) {
         return None;
     }
+    // The editor (VS Code) first, when the host has one: what it shows as Problems. Only
+    // `Unknown` goes on to the language servers.
+    if let Some(editor) = crate::editor::editor_diagnostics() {
+        match editor.diagnose(&real_path, text).await {
+            crate::editor::EditorAnswer::Problems(diags) => {
+                return crate::lsp::format_diagnostics(resource, &diags);
+            }
+            crate::editor::EditorAnswer::Clean => return None,
+            crate::editor::EditorAnswer::Unknown => {}
+        }
+    }
+    let lsp = ctx.host.lsp()?;
     let id = crate::lsp::server_id_for(&ctx.worktree, path)?;
     if !config.lsp_server_allowed(id) {
         ctx.host.note_lsp_server(id);

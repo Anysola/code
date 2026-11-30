@@ -116,12 +116,45 @@ fn escape(text: &str) -> String {
     out
 }
 
-/// A message's first line, cut to [`MAX_MESSAGE_CHARS`] characters.
+/// Line breaks and separators that end a message's first line (CR, LF, NEL, LS, PS).
+fn is_break(c: char) -> bool {
+    matches!(c, '\r' | '\n' | '\u{85}' | '\u{2028}' | '\u{2029}')
+}
+
+/// A message's first line, cut at the first line break of any kind (so no message can forge extra
+/// `ERROR [l:c]` lines) with other control characters replaced by spaces, then cut to
+/// [`MAX_MESSAGE_CHARS`] characters.
 fn first_line(message: &str) -> String {
-    let line = message.lines().next().unwrap_or("").trim();
+    let first = message.split(is_break).next().unwrap_or("");
+    let line: String = first
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let line = line.trim();
     match line.char_indices().nth(MAX_MESSAGE_CHARS) {
         Some((at, _)) => format!("{}…", &line[..at]),
         None => line.to_string(),
+    }
+}
+
+/// Characters of the resource (a file name) shown in the block's header.
+const MAX_RESOURCE_CHARS: usize = 512;
+
+/// A resource on one line: line breaks and control characters become spaces, and it is cut.
+fn one_line_resource(resource: &str) -> String {
+    let flat: String = resource
+        .chars()
+        .map(|c| {
+            if c.is_control() || is_break(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    match flat.char_indices().nth(MAX_RESOURCE_CHARS) {
+        Some((at, _)) => format!("{}…", &flat[..at]),
+        None => flat,
     }
 }
 
@@ -140,7 +173,10 @@ pub fn format_diagnostics(resource: &str, diags: &[Diagnostic]) -> Option<String
     });
     let total = sorted.len();
     let shown = total.min(MAX_DIAGNOSTICS);
-    let mut out = format!("<diagnostics file=\"{}\">\n", escape(resource));
+    let mut out = format!(
+        "<diagnostics file=\"{}\">\n",
+        escape(&one_line_resource(resource))
+    );
     for d in &sorted[..shown] {
         let level = match d.severity {
             Severity::Error => "ERROR",

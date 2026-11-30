@@ -8,6 +8,7 @@ pub mod codemode;
 pub mod command;
 pub mod config;
 pub mod console;
+pub mod editor;
 pub mod env;
 pub mod events;
 pub mod formatter;
