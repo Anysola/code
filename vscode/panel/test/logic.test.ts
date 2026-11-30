@@ -156,3 +156,9 @@ test("Lru keeps the most recently used", () => {
   assert.equal(c.get("a"), 1)
   assert.equal(c.size, 2)
 })
+
+test("a message that came back after a failed send is still the user's typing", () => {
+  assert.equal(untypedAfter(false, "restore", true), false)
+  assert.equal(untypedAfter(true, "restore", true), true)
+  assert.equal(untypedAfter(false, "recall", true), true)
+})

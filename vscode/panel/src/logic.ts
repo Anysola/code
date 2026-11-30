@@ -105,7 +105,8 @@ export const RECALLED =
  */
 export function untypedAfter(prev: boolean, event: "typed" | DraftKind, changed: boolean): boolean {
   if (event === "typed") return false
-  if (event === "mention") return prev
+  // A mention adds to the line; a message that came back after a failed send is the user's own typing.
+  if (event === "mention" || event === "restore") return prev
   return changed ? true : prev
 }
 

@@ -538,7 +538,8 @@ export async function retryConnection() {
   const chat = state.chat
   // The service answers again: the banner goes, whether or not there is a message to send again.
   if (!state.offline && chat?.status.kind === "failed" && chat.status.errorKind === "offline") setChat({ status: { kind: "idle" } })
-  if (state.offline || !chat?.sessionId || chat.status.kind !== "failed" || chat.status.errorKind !== "offline" || chat.status.unsent) return
+  // Only a turn that failed on its own: a refused or never stored message would send the one before it again.
+  if (state.offline || !chat?.sessionId || chat.status.kind !== "failed" || chat.status.errorKind !== "offline" || chat.status.unsent || chat.status.retry !== true) return
   // A message that never started came back to the box (`unsent`); only one the turn failed on is sent again.
   const last = [...chat.items].reverse().find((i) => i.kind === "user")
   const tail = chat.items[chat.items.length - 1]
@@ -987,7 +988,7 @@ export async function cancelQueued(q: Queued) {
     if (state.chat?.sessionId === chat.sessionId) {
       pushOp("edit", q.text)
       restoreImages(takeQueuedImages(chat.sessionId, q))
-    }
+    } else set({ notice: "That queued message was taken out, but another session is open now, so it didn't go into this box." })
   } catch (e) {
     set({ notice: message(e) })
   }
@@ -1053,7 +1054,7 @@ export async function rewind(messageId: string) {
     if (state.chat?.sessionId === sessionId) {
       rewound = text ? { sessionId, text } : null
       if (text) pushOp("edit", text)
-    } else if (text) set({ notice: "The rewound message stays with its session: open it again to edit it." })
+    } else if (text) set({ notice: "Rewound. Its message didn't go into this box because another session is open now." })
     if (filesKept) set({ notice: "This folder isn't a Git repository, so the files those turns changed stay as they are." })
   } catch (e) {
     set({ notice: message(e) })
@@ -1384,6 +1385,14 @@ const ENDS = new Set(["done", "failed", "interrupted", "refused"])
 function onEvent(e: CoreEvent) {
   const chat = state.chat
   if ("sessionId" in e) {
+    // A turn began with what was sent last (in any session of this page): kept aside until the turn ends, since a hook
+    // or a missing route can still turn it away (`failed` with `unsent`) after it started.
+    if (e.type === "started" && (sent[e.sessionId] !== undefined || sentImages.has(e.sessionId))) {
+      starting.set(e.sessionId, { text: sent[e.sessionId] ?? "", images: sentImages.get(e.sessionId) ?? [] })
+      delete sent[e.sessionId]
+      sentImages.delete(e.sessionId)
+      persist()
+    }
     if (e.type === "started") busy.add(e.sessionId)
     else if (ENDS.has(e.type) || e.type === "settled") busy.delete(e.sessionId)
     if (stopOnStart && stopOnStart.sessionId === e.sessionId) {
@@ -1450,14 +1459,6 @@ function onEvent(e: CoreEvent) {
   switch (e.type) {
     case "started":
       set({ offline: false })
-      // The turn began with what was sent last: kept aside until the turn ends, since a hook or a missing route can
-      // still turn it away (`failed` with `unsent`) after it started.
-      if (here && (sent[id] !== undefined || sentImages.has(id))) {
-        starting.set(id, { text: sent[id] ?? "", images: sentImages.get(id) ?? [] })
-        delete sent[id]
-        sentImages.delete(id)
-        persist()
-      }
       if (here) setChat((c) => ({ status: c.status.kind === "working" ? c.status : { kind: "working", since: Date.now() }, stopping: false }))
       break
     case "text":
