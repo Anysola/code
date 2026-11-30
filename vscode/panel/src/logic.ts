@@ -17,7 +17,7 @@ export function mentionAt(text: string, caret: number): { kind: "/" | "@"; query
 }
 
 /** `unrewind`: Redo takes back the text a rewind put in front of the box, only where it still is as it was put. */
-export type DraftKind = "mention" | "restore" | "edit" | "unrewind"
+export type DraftKind = "mention" | "restore" | "edit" | "unrewind" | "recall"
 
 /**
  * What the message box becomes when something arrives for it. It never replaces what is typed:
@@ -26,6 +26,8 @@ export type DraftKind = "mention" | "restore" | "edit" | "unrewind"
  */
 export function applyDraft(text: string, caret: number | null, kind: DraftKind, incoming: string): { text: string; caret: number; unsent?: string } {
   if (kind === "mention") {
+    // A mention that brings its own trailing space (the extension's list) gets one space after it, not two.
+    incoming = incoming.trimEnd()
     const at = caret === null ? text.length : Math.min(Math.max(caret, 0), text.length)
     const before = text.slice(0, at)
     const after = text.slice(at)
@@ -33,6 +35,8 @@ export function applyDraft(text: string, caret: number | null, kind: DraftKind, 
     const tail = /^\s/.test(after) ? "" : " "
     return { text: before + lead + incoming + tail + after, caret: before.length + lead.length + incoming.length + 1 }
   }
+  // A recalled message is shown only where `recallStep` allowed it: the box was empty or held the one recalled before.
+  if (kind === "recall") return { text: incoming, caret: incoming.length }
   if (kind === "unrewind") {
     if (text === incoming) return { text: "", caret: 0 }
     if (text.startsWith(`${incoming}\n\n`)) return { text: text.slice(incoming.length + 2), caret: 0 }
@@ -54,3 +58,39 @@ export function formValue(x: Pick<FormField, "type">, v: unknown): unknown {
   }
   return v === "" ? undefined : v
 }
+
+/**
+ * ArrowUp / ArrowDown through the messages sent before (`history`, newest first; `at` the one shown, null when none).
+ * It acts only on an empty box, or on the recalled text left as it was with the caret on the first line (Up) or the last (Down):
+ * anything typed ends the walk, so recall never replaces typed text. Past the newest, Down returns to the empty box.
+ */
+export function recallStep(key: "up" | "down", text: string, caret: number, history: string[], at: number | null): { at: number | null; text: string } | null {
+  const shown = at !== null && at < history.length && text === history[at]
+  if (key === "up") {
+    if (history.length === 0 || !(text === "" || (shown && !text.slice(0, caret).includes("\n")))) return null
+    const next = at === null || !shown ? 0 : Math.min(at + 1, history.length - 1)
+    return { at: next, text: history[next]! }
+  }
+  if (!shown || text.slice(caret).includes("\n")) return null
+  return at === 0 ? { at: null, text: "" } : { at: at! - 1, text: history[at! - 1]! }
+}
+
+/** The panel's own `/` commands that need no text after them. */
+export const OWN_NAMES = ["undo", "redo", "retry", "compact", "new", "plan", "build"] as const
+export type OwnName = (typeof OWN_NAMES)[number]
+
+/** What a message box line is when it is one of the panel's own commands (`/undo`, `/btw why?`, `/memory note`), else null. */
+export function ownCommand(text: string): { name: OwnName | "btw" | "memory"; arg: string } | null {
+  const m = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim())
+  if (!m) return null
+  const name = m[1]!
+  const arg = (m[2] ?? "").trim()
+  if (name === "btw" || name === "memory") return { name, arg }
+  return arg === "" && (OWN_NAMES as readonly string[]).includes(name) ? { name: name as OwnName, arg } : null
+}
+
+/** The `data:` URL's payload: base64 without the prefix. */
+export const base64Of = (url: string) => url.slice(url.indexOf(",") + 1)
+
+/** The URIs in a dropped `uri-list` (one per line, `#` lines are comments). */
+export const uriList = (raw: string) => raw.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))

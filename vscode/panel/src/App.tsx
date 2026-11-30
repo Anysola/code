@@ -3,10 +3,11 @@ import { Icon, Mark, Menu, MenuItem, Sep } from "./Icon"
 import { Composer } from "./Composer"
 import { FormCard, PermissionCard, QuestionCard } from "./Cards"
 import { Messages, useStick } from "./Messages"
+import { Outcome } from "./MessagesEnd"
 import { AccountPage } from "./Account"
 import { TrustCards } from "./Trust"
 import { Banner, NoticeBar, useBannered } from "./Banner"
-import { cancelSignIn, openSession, showAccount, signIn, signOut, startNewSession, useStore } from "./store"
+import { cancelSignIn, exportSession, importSession, openSession, showAccount, signIn, signOut, startNewSession, useStore } from "./store"
 import { ago } from "./util"
 
 const Dots = () => (
@@ -141,10 +142,18 @@ function Chat() {
             {showFailed && (
               <div className="line problem"><Icon name="warning" /><span className="selectable">{failed}</span></div>
             )}
+            <Outcome chat={chat} />
           </div>
         )}
         {empty && asks.map((a) => (a.type === "form" ? <FormCard key={a.formId} f={a} /> : null))}
         <TrustCards />
+        {stick.away && (
+          <div className="jump-wrap">
+            <button className={`jump ${stick.fresh ? "fresh" : ""}`} onClick={stick.stick}>
+              <Icon name="arrow-down" /> {stick.fresh ? "New output" : "Jump to latest"}
+            </button>
+          </div>
+        )}
       </div>
       {account?.expired && (
         <div className="line problem banner"><Icon name="warning" /> Your sign-in expired. <button className="link" onClick={() => void signOut(true)}>Sign in again</button></div>
@@ -187,6 +196,10 @@ function TopBar() {
             <MenuItem icon="book" hint="What the agent is told in every folder" onClick={() => (close(), command("openInstructions"))}>Open Personal Instructions</MenuItem>
             <MenuItem icon="shield" hint="Forget the answers Always allow saved for this folder" onClick={() => (close(), command("managePermissions"))}>Manage Saved Permissions</MenuItem>
             <MenuItem icon="link-external" onClick={() => (close(), command("openTab"))}>Open in New Tab</MenuItem>
+            <Sep />
+            {chat.sessionId && <MenuItem icon="edit" hint="Give this session another title" onClick={() => (close(), command("renameSession", chat.sessionId!))}>Rename…</MenuItem>}
+            {chat.sessionId && <MenuItem icon="export" hint="Save this session to a file" onClick={() => (close(), void exportSession())}>Export Session…</MenuItem>}
+            <MenuItem icon="cloud-download" hint="Open a session saved in a file" onClick={() => (close(), void importSession())}>Import Session…</MenuItem>
             <Sep />
             <MenuItem icon="sign-out" onClick={() => (close(), void signOut())}>Sign out</MenuItem>
           </>

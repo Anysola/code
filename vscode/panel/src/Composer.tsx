@@ -1,28 +1,41 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { hasPackLeft, leftLine, limitsView, packLow, tokensLeft } from "../../../desktop/src/tokens"
+import type { Attachment, MemoryFiles, MemoryScope } from "../../../desktop/src/bridge"
 import { useBlocked } from "./Banner"
-import { invoke } from "./host"
+import { AsideCard, ContextMeter, MemoryChoice, Tasks, Thumbs } from "./ComposerCards"
+import "./composer.css"
+import { droppedUris, invoke, pickImages } from "./host"
 import { Icon, Menu, MenuItem, Sep } from "./Icon"
 import {
+  addImages,
+  addMemory,
+  askAside,
+  closeAside,
+  canRetry,
   compact,
   addEditor,
   dismissEditor,
   editorKey,
   interrupt,
+  memoryFiles,
   pickMode,
   pickModel,
   send,
   rememberText,
   restoredText,
+  redo,
+  retry,
   setUnsent,
   showAccount,
+  startNewSession,
   takeFocus,
   takeOps,
+  undo,
   useStore,
   type DraftOp,
   type PickedMode,
 } from "./store"
-import { mentionAt, mentionOf, applyDraft } from "./logic"
+import { mentionAt, mentionOf, applyDraft, base64Of, ownCommand, recallStep, uriList, type OwnName } from "./logic"
 import { basename, dirname, until } from "./util"
 
 const MODES: { id: PickedMode; label: string; hint: string }[] = [
@@ -48,7 +61,29 @@ function rank(paths: string[], query: string): string[] {
 
 type Row = { key: string; icon: string; name: string; detail: string; insert?: string; run?: () => void }
 
-const ACTIONS: Row[] = [{ key: "a:compact", icon: "fold", name: "compact", detail: "Summarize the conversation to free up context", run: () => void compact() }]
+/** The panel's own commands. A folder command with the same name is not offered: these win (as in the desktop app). */
+const OWN_ROWS: Record<OwnName | "btw" | "memory", { icon: string; detail: string }> = {
+  undo: { icon: "discard", detail: "Rewind the last turn and put its message back here" },
+  redo: { icon: "redo", detail: "Put back what the rewind undid" },
+  retry: { icon: "refresh", detail: "Send the last message again" },
+  compact: { icon: "fold", detail: "Summarize the conversation to free up context" },
+  btw: { icon: "comment-discussion", detail: "Ask a side question; the answer isn't kept in the conversation" },
+  memory: { icon: "book", detail: "Add a line to AGENTS.md" },
+  new: { icon: "add", detail: "Start a new session in this folder" },
+  plan: { icon: "checklist", detail: "Plan before changing anything" },
+  build: { icon: "tools", detail: "Make changes (the default agent)" },
+}
+const OWN_SET = new Set(Object.keys(OWN_ROWS))
+
+const readImage = (f: File) =>
+  new Promise<Attachment | null>((done) => {
+    const r = new FileReader()
+    r.onload = () => done({ mime: f.type, data: base64Of(String(r.result)), name: f.name || "image" })
+    r.onerror = () => done(null)
+    r.readAsDataURL(f)
+  })
+
+const DRAG_TYPES = ["Files", "application/vnd.code.uri-list", "text/uri-list"]
 
 export function Composer() {
   const chat = useStore((s) => s.chat)!
@@ -66,6 +101,8 @@ export function Composer() {
   const account = useStore((s) => s.account)
   const palette = useStore((s) => s.palette)
   const settings = useStore((s) => s.settings)
+  const images = useStore((s) => s.images)
+  const aside = useStore((s) => s.aside)
   // A hidden page is not kept alive: what was being typed comes back with the page.
   const [text, setTextNow] = useState(restoredText)
   // The box is the one writer of its text: `textRef` is always what is in it now, whatever a render saw.
@@ -85,6 +122,13 @@ export function Composer() {
   const [paths, setPaths] = useState<string[]>([])
   const [active, setActive] = useState(0)
   const [closed, setClosed] = useState<number | null>(null)
+  /** How far back ArrowUp went through the messages sent; null when not recalling. */
+  const [recall, setRecall] = useState<number | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  /** `/memory <note>` waiting for where it goes: `line` is the box text it came from. */
+  const [memoryAsk, setMemoryAsk] = useState<{ line: string; note: string } | null>(null)
+  const [memoryPaths, setMemoryPaths] = useState<MemoryFiles | null>(null)
   const box = useRef<HTMLTextAreaElement>(null)
   const loaded = useRef(0)
   // Whether the user has put a caret in this box: a mention goes there, else at the end.
@@ -126,24 +170,53 @@ export function Composer() {
     el.style.height = `${Math.min(el.scrollHeight, 232)}px`
   }, [text])
 
-  const typed = mentionAt(text, caret)
+  // What was sent before in this session, newest first (ArrowUp walks back through it).
+  const history = useMemo(
+    () => chat.items.filter((i): i is Extract<typeof i, { kind: "user" }> => i.kind === "user" && !i.command && !!i.text.trim()).map((i) => i.text).reverse(),
+    [chat.items],
+  )
+  // A recalled message is not typed: it never opens the `/` or `@` menu by itself.
+  const recalled = recall !== null && text === history[recall]
+  const typed = recalled ? null : mentionAt(text, caret)
   useEffect(() => {
     if (typed?.kind !== "@" || Date.now() - loaded.current < 30_000) return
     loaded.current = Date.now()
     void invoke<string[]>("project_files", { directory: chat.directory }).then(setPaths, () => setPaths([]))
   }, [typed?.kind, typed?.start, chat.directory])
+  const own = useMemo<Row[]>(() => {
+    const has = chat.sessionId !== null
+    const names: (OwnName | "btw" | "memory")[] = [
+      ...(has ? (["undo"] as const) : []),
+      ...(chat.revert ? (["redo"] as const) : []),
+      ...(canRetry(chat) ? (["retry"] as const) : []),
+      ...(has ? (["compact"] as const) : []),
+      "new",
+      "plan",
+      "build",
+      ...(has ? (["btw"] as const) : []),
+      "memory",
+    ]
+    return names.map((n) => ({
+      key: `a:${n}`,
+      icon: OWN_ROWS[n].icon,
+      name: n,
+      detail: OWN_ROWS[n].detail,
+      ...(n === "btw" || n === "memory" ? { insert: `/${n} ` } : { run: () => runOwn(n) }),
+    }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chat])
   const rows = useMemo<Row[]>(() => {
     if (!typed) return []
     if (typed.kind === "@")
       return rank(paths, typed.query).map((p) => ({ key: p, icon: p.endsWith("/") ? "folder" : "file", name: basename(p.replace(/\/$/, "")) + (p.endsWith("/") ? "/" : ""), detail: dirname(p.replace(/\/$/, "")), insert: p.endsWith("/") ? mentionOf(p).replace(/"$/, "") : `${mentionOf(p)} ` }))
     const all: Row[] = [
-      ...ACTIONS,
-      ...(palette?.commands ?? []).map((c) => ({ key: `c:${c.name}`, icon: "terminal", name: c.name, detail: c.description ?? "", insert: `/${c.name} ` })),
+      ...own,
+      ...(palette?.commands ?? []).filter((c) => !OWN_SET.has(c.name)).map((c) => ({ key: `c:${c.name}`, icon: "terminal", name: c.name, detail: c.description ?? "", insert: `/${c.name} ` })),
       ...(palette?.skills ?? []).map((k) => ({ key: `s:${k.name}`, icon: "sparkle", name: k.name, detail: k.description ?? "", insert: `@${k.name} ` })),
     ]
     const q = typed.query.toLowerCase()
     return all.filter((r) => r.name.toLowerCase().includes(q)).sort((a, b) => Number(b.name.toLowerCase().startsWith(q)) - Number(a.name.toLowerCase().startsWith(q))).slice(0, 8)
-  }, [typed?.kind, typed?.query, paths, palette])
+  }, [typed?.kind, typed?.query, paths, palette, own])
   const menu = typed !== null && closed !== typed.start && rows.length > 0
   useEffect(() => setActive(0), [typed?.query, typed?.kind])
 
@@ -191,10 +264,99 @@ export function Composer() {
 
   // The first message is making its session: a second one waits, and its text stays in the box.
   const waiting = chat.sessionId === null && chat.creating
+  const canSend = !!text.trim() || images.length > 0
+
+  /** Runs one of the panel's own commands that takes no text; true when it ran. */
+  function runOwn(name: OwnName): boolean {
+    if (name === "new") void startNewSession()
+    else if (name === "plan") void pickMode("plan")
+    else if (name === "build") void pickMode("edits")
+    else if (chat.sessionId === null) {
+      setProblem(`/${name} works on a conversation: send a message first.`)
+      return false
+    } else if (name === "undo") void undo()
+    else if (name === "compact") void compact()
+    else if (name === "redo") {
+      if (!chat.revert) {
+        setProblem("Nothing to redo.")
+        return false
+      }
+      void redo()
+    } else if (name === "retry") {
+      if (!canRetry(chat)) {
+        setProblem("Sending again won't help with this one.")
+        return false
+      }
+      void retry()
+    }
+    setProblem(null)
+    return true
+  }
+
+  /** Reads image files (a paste, a drop) into the draft; what is not an image is named by `addImages`. */
+  const addFiles = async (files: File[]) => {
+    const read = await Promise.all(files.map(readImage))
+    const ok = read.filter((a): a is Attachment => a !== null)
+    if (ok.length < read.length) setProblem("A file couldn't be read.")
+    if (ok.length) addImages(ok)
+  }
+
   const submit = () => {
-    if (!text.trim() || waiting) return
+    if (!canSend || waiting) return
+    const cmd = images.length === 0 ? ownCommand(text) : null
+    if (cmd) {
+      if (cmd.name === "btw") {
+        if (!cmd.arg) return setProblem("Type your question after /btw.")
+        if (chat.sessionId === null) return setProblem("Side questions are about a conversation: send a message first.")
+        void askAside(cmd.arg)
+        setText("")
+        return setProblem(null)
+      }
+      if (cmd.name === "memory") {
+        if (!cmd.arg) return setProblem("Type the note after /memory.")
+        setProblem(null)
+        setMemoryPaths(null)
+        setMemoryAsk({ line: text, note: cmd.arg })
+        void memoryFiles().then(setMemoryPaths)
+        return
+      }
+      if (runOwn(cmd.name)) setText("")
+      return
+    }
+    setProblem(null)
+    setRecall(null)
     void send(text, attach)
     setText("")
+  }
+
+  const chooseMemory = (scope: MemoryScope) => {
+    const ask = memoryAsk
+    if (!ask) return
+    void addMemory(scope, ask.note).then((ok) => {
+      if (!ok) return
+      setMemoryAsk(null)
+      // The line goes only if it is still what was typed.
+      if (textRef.current.trim() === ask.line.trim()) setText("")
+      box.current?.focus()
+    })
+  }
+  const cancelMemory = () => {
+    setMemoryAsk(null)
+    box.current?.focus()
+  }
+
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault()
+    setDragging(false)
+    const files = [...e.dataTransfer.files]
+    if (files.length) return void addFiles(files)
+    // VS Code's Explorer and editor tabs (with Shift held) arrive as a uri-list.
+    const uris = uriList(e.dataTransfer.getData("application/vnd.code.uri-list") || e.dataTransfer.getData("text/uri-list"))
+    if (uris.length === 0) return
+    droppedUris(uris).then(
+      (mention) => (mention ? apply({ id: 0, kind: "mention", text: mention }) : setProblem("That can't be mentioned.")),
+      () => setProblem("That couldn't be mentioned."),
+    )
   }
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -216,6 +378,20 @@ export function Composer() {
         return
       }
     }
+    if (e.key === "Escape" && aside) {
+      e.preventDefault()
+      closeAside()
+      return
+    }
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const r = recallStep(e.key === "ArrowUp" ? "up" : "down", textRef.current, e.currentTarget.selectionStart, history, recall)
+      if (r) {
+        e.preventDefault()
+        setRecall(r.at)
+        apply({ id: 0, kind: "recall", text: r.text })
+        return
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault()
       submit()
@@ -226,13 +402,14 @@ export function Composer() {
   }
 
   // What the button does: with text in the box a running turn gets it queued; with none, Stop.
-  const stops = running && !text.trim()
+  const stops = running && !canSend
   const label = stops
     ? { name: "Stop", title: chat.stopping ? "Stopping…" : "Stop (Esc)" }
     : running
       ? { name: "Queue message", title: waiting ? "Waiting for the first message to start" : "Queue this message for after the turn (Enter)" }
       : { name: "Send", title: "Send (Enter)" }
   const model = info?.models.find((m) => m.id === info.modelId)
+  const blind = images.length > 0 && model?.images === false
   const hint = useMemo(() => {
     // The banner says it when sending is shut.
     if (!account || account.expired || blocked) return null
@@ -254,7 +431,19 @@ export function Composer() {
   }, [account, blocked])
 
   return (
-    <div className="composer">
+    <div
+      className="composer"
+      onDragOver={(e) => {
+        if (DRAG_TYPES.some((t) => e.dataTransfer.types.includes(t))) {
+          e.preventDefault()
+          setDragging(true)
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
+      }}
+      onDrop={onDrop}
+    >
       {unsent && (
         <div className="unsent" role="status">
           <Icon name="info" />
@@ -280,7 +469,15 @@ export function Composer() {
           <Icon name="warning" /> {hint}
         </button>
       )}
-      <div className="compose-box">
+      {aside && <AsideCard aside={aside} directory={chat.directory} focusBox={() => box.current?.focus()} />}
+      <Tasks todos={chat.todos} />
+      {memoryAsk && <MemoryChoice files={memoryPaths} note={memoryAsk.note} onPick={chooseMemory} onCancel={cancelMemory} />}
+      {problem && (
+        <div className="compose-problem" role="status">
+          {problem}
+        </div>
+      )}
+      <div className={`compose-box ${dragging ? "dragging" : ""}`}>
         {menu && (
           <div className="mentions" role="listbox">
             {rows.map((r, i) => (
@@ -320,6 +517,13 @@ export function Composer() {
             </span>
           </div>
         )}
+        <Thumbs images={images} />
+        {blind && (
+          <div className="compose-warn" role="status">
+            <Icon name="warning" /> {model?.name} doesn’t read images.
+          </div>
+        )}
+        {dragging && <div className="drop-hint">Drop to attach an image, or hold Shift to mention a file</div>}
         <textarea
           ref={box}
           rows={2}
@@ -331,6 +535,19 @@ export function Composer() {
             setText(e.target.value)
             setCaret(e.target.selectionStart)
             setClosed(null)
+            setRecall(null)
+            setProblem(null)
+            if (memoryAsk) setMemoryAsk(null)
+          }}
+          onPaste={(e) => {
+            // Some apps put a picture next to their text: the text is what was meant.
+            if (e.clipboardData.getData("text/plain").trim()) return
+            let files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"))
+            if (files.length === 0)
+              files = [...e.clipboardData.items].filter((i) => i.kind === "file" && i.type.startsWith("image/")).flatMap((i) => i.getAsFile() ?? [])
+            if (files.length === 0) return
+            e.preventDefault()
+            void addFiles(files)
           }}
           onSelect={(e) => {
             touched.current = true
@@ -339,9 +556,18 @@ export function Composer() {
           onKeyDown={onKey}
         />
         <div className="compose-row">
-          <button className="icon-button" title="Add a file (@)" aria-label="Add a file" onClick={() => trigger("@")}>
-            <Icon name="add" />
-          </button>
+          <Menu up title="Attach" className="plus" trigger={<Icon name="add" />}>
+            {(close) => (
+              <>
+                <MenuItem icon="file-media" onClick={() => (close(), void pickImages().then(addImages, () => setProblem("The image couldn't be read.")))}>
+                  Attach image…
+                </MenuItem>
+                <MenuItem icon="mention" hint="Type @ to search the folder" onClick={() => (close(), trigger("@"))}>
+                  Mention a file
+                </MenuItem>
+              </>
+            )}
+          </Menu>
           <button className="icon-button slash" title="Commands and skills (/)" aria-label="Commands and skills" onClick={() => trigger("/")}>
             /
           </button>
@@ -379,11 +605,12 @@ export function Composer() {
               ))
             }
           </Menu>
+          <ContextMeter context={chat.context} busy={running} />
           <button
             className={`send ${stops ? "stop" : ""}`}
             title={label.title}
             aria-label={label.name}
-            disabled={stops ? chat.stopping : !text.trim() || waiting}
+            disabled={stops ? chat.stopping : !canSend || waiting}
             onClick={() => (stops ? void interrupt() : submit())}
           >
             <Icon name={stops ? "debug-stop" : "arrow-up"} />

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { applyDraft, formValue, mentionAt, mentionOf } from "../src/logic.ts"
+import { applyDraft, base64Of, formValue, mentionAt, mentionOf, ownCommand, recallStep, uriList } from "../src/logic.ts"
 
 test("a mention goes in at the caret and never replaces the text", () => {
   const r = applyDraft("fix the bug here", 7, "mention", "@a.ts")
@@ -61,4 +61,56 @@ test("Redo takes back only the rewound text, where it still is as it was put", (
   // The user changed it: it stays.
   assert.equal(applyDraft("fix the bug now", 3, "unrewind", "fix the bug").text, "fix the bug now")
   assert.equal(applyDraft("", null, "unrewind", "fix the bug").text, "")
+})
+
+test("ArrowUp recalls from an empty box, walks back, and Down walks forward to empty", () => {
+  const h = ["third", "second", "first"]
+  assert.equal(recallStep("up", "", 0, [], null), null)
+  assert.deepEqual(recallStep("up", "", 0, h, null), { at: 0, text: "third" })
+  assert.deepEqual(recallStep("up", "third", 0, h, 0), { at: 1, text: "second" })
+  assert.deepEqual(recallStep("up", "first", 0, h, 2), { at: 2, text: "first" })
+  assert.deepEqual(recallStep("down", "second", 6, h, 1), { at: 0, text: "third" })
+  assert.deepEqual(recallStep("down", "third", 5, h, 0), { at: null, text: "" })
+})
+
+test("recall never replaces typed text", () => {
+  const h = ["third", "second"]
+  assert.equal(recallStep("up", "typed", 0, h, null), null)
+  // Edited after being recalled: the walk is over.
+  assert.equal(recallStep("up", "third!", 0, h, 0), null)
+  assert.equal(recallStep("down", "third!", 6, h, 0), null)
+  // Down with nothing recalled does nothing.
+  assert.equal(recallStep("down", "", 0, h, null), null)
+})
+
+test("recall moves only from the first line up and the last line down", () => {
+  const h = ["a\nb", "old"]
+  assert.equal(recallStep("up", "a\nb", 3, h, 0), null)
+  assert.deepEqual(recallStep("up", "a\nb", 1, h, 0), { at: 1, text: "old" })
+  assert.equal(recallStep("down", "a\nb", 1, h, 0), null)
+  assert.deepEqual(recallStep("down", "a\nb", 3, h, 0), { at: null, text: "" })
+})
+
+test("a recalled message goes through the draft path as the whole text", () => {
+  assert.deepEqual(applyDraft("", null, "recall", "older"), { text: "older", caret: 5 })
+})
+
+test("the panel's own commands are found, with and without text", () => {
+  assert.deepEqual(ownCommand("/undo"), { name: "undo", arg: "" })
+  assert.deepEqual(ownCommand("  /new  "), { name: "new", arg: "" })
+  assert.equal(ownCommand("/undo it"), null)
+  assert.equal(ownCommand("/review"), null)
+  assert.deepEqual(ownCommand("/btw why is it slow?"), { name: "btw", arg: "why is it slow?" })
+  assert.deepEqual(ownCommand("/btw"), { name: "btw", arg: "" })
+  assert.deepEqual(ownCommand("/memory use tabs"), { name: "memory", arg: "use tabs" })
+  assert.equal(ownCommand("explain /undo"), null)
+})
+
+test("dropped data: base64 payload and uri-list lines", () => {
+  assert.equal(base64Of("data:image/png;base64,QUJD"), "QUJD")
+  assert.deepEqual(uriList("# c\r\nfile:///a/b.ts\r\n\nfile:///c\n"), ["file:///a/b.ts", "file:///c"])
+})
+
+test("a mention with its own trailing space gets one space after it", () => {
+  assert.equal(applyDraft("", null, "mention", "@notes.txt ").text, "@notes.txt ")
 })

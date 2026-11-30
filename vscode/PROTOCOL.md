@@ -118,7 +118,21 @@ trust from the host; the draft, mode and unsent model come back from `getState`.
 commands are refused):
 - webview -> ext: `{t:"hello"}` (as above; the extension then sends `context` and anything queued for the chat),
   `{t:"cmd", name}` with `name` one of `openTab | showLog | restart | openFolder | openSettings | openConfig | openInstructions |
-  managePermissions | deleteAllSessions` (a fixed list of our own commands),
+  managePermissions | deleteAllSessions` (a fixed list of our own commands), and `{t:"cmd", name:"renameSession", sessionId}`
+  (only this command reads `sessionId`; it must be a session of this window's folder, else nothing happens; VS Code's input
+  box then asks for the name and the extension calls `rename_session`),
+  `{t:"pickImages", id}` answered with `{t:"result", id, ok: Attachment[]}` (`Attachment = {mime, data: base64, name}`):
+  VS Code's file dialog (PNG, JPEG, GIF, WebP), read by the extension (the page never names a path). Over 5 MiB, not an image by
+  its first bytes (the type comes from the bytes, not the name) or beyond 10: refused, and a VS Code warning names them while
+  the good ones are still returned. A cancelled dialog is `ok: []`,
+  `{t:"draftImages", images}` (one way): the draft's images, kept in memory per page (the view and each tab apart) while it is
+  hidden; at most 10, each `data` up to 7.5 MB, `mime` one of the four types, anything else is dropped; an empty list clears it;
+  gone when the page is closed,
+  `{t:"droppedUris", id, uris: string[]}` answered with `{t:"result", id, ok: string | null}`: files or folders dragged from
+  the Explorer or editor tabs (`text/uri-list`, at most 50, parsed strictly, only this window's scheme and authority). The
+  answer is the mention text (`@src/a.ts @src/lib/`, paths relative to the folder, `@"a b"` with spaces, folders end in `/`),
+  or null. Files outside the folder and key or credentials files are not added silently: a VS Code modal lists them and asks;
+  "no" leaves them out,
   `{t:"confirm", id, message, action, detail?}` answered with `{t:"result", id, ok:true|false}`: a VS Code modal (the page has
   no dialog of its own; used for "Use a reset", "Revoke" and the like),
   `{t:"openDiff", id, requestId, sessionId, rootId?, directory, files:[{file, patch, status}]}` answered with
@@ -132,7 +146,10 @@ commands are refused):
   `{t:"settings", defaultMode, defaultModel, attachEditorContext}` (the `anysola.*` settings: at `hello` and on every change;
   `defaultMode` and `defaultModel` are application-scoped, a repository's settings never set them) and
   `{t:"sessions", removed?: string[] | "all"}` (a session was renamed or deleted from the tree: read the list again, leave a
-  removed one).
+  removed one),
+  `{t:"draftImages", images}` (after `hello`, when the extension kept images for this page: the page puts them back in the
+  draft; sent only when the list is not empty). Add to Chat (`anysola.addFile`, Explorer and editor tab menus) sends
+  `{t:"mention", text}` built like `droppedUris`.
 
 ## What VS Code shows itself (no webview)
 - Views in the activity bar container: `anysola.sessions` (rename / delete as item actions) and `anysola.mcp` (`mcp_list`,
@@ -141,6 +158,8 @@ commands are refused):
   Commands that take a tree row check it against the tree's own rows.
 - Files: "Open Config" / "Open Personal Instructions" open `~/.anysola-vscode/config.json` / `AGENTS.md` (made empty if missing, after
   the host has made its folder); `schemas/config.schema.json` validates the config files (`additionalProperties: true`).
+- Session rows also have "Export Session…" (`export_session`, the host's save dialog is answered by the extension) and the
+  Sessions view title has "Import Session…" (`import_session` for this folder, then the session opens in the chat).
 - Quick picks and modals: "Manage Saved Permissions" (`permissions`, `permission_forget`, `permission_forget_all`), "Delete All
   Sessions" (`delete_all_sessions`), the rename / delete of one session (`rename_session`, `delete_session`).
 - `anysola.notifyWhenDone`: the ONE "finished" notification, on the host's `done` event, shown by the window that has the

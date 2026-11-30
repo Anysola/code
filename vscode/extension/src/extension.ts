@@ -12,6 +12,8 @@ import type { PatchFile } from "./patch.ts"
 import { inside, isSensitive, samePath } from "./paths.ts"
 import { McpTree } from "./mcp.ts"
 import { refusal } from "./allow.ts"
+import { IMAGE_MAX_BYTES, IMAGE_MAX_COUNT, plainName, sniffImage, validDraft, type Attachment } from "./images.ts"
+import { joinMentions, mentionFor, mentionOf, type Mention } from "./mentions.ts"
 
 // The only webview is the chat panel (vscode/panel): the `anysola.chat` view in the secondary side bar, and the
 // same page in an editor tab. Everything else (settings, config, MCP servers, saved permissions, data) is VS Code's own UI.
@@ -40,6 +42,8 @@ const activatedAt = Date.now()
 /** The page the user touched last: where "Add Selection" and the sessions tree send. */
 let lastNative: Holder | null = null
 let diffs: DiffView
+/** The draft's images of each page (the view, each tab): a hidden page is destroyed and asks for them at its next hello. */
+const draftImages = new WeakMap<Holder, Attachment[]>()
 const gate = new RestartGate(60_000)
 let statusItem: vscode.StatusBarItem
 let sessionsView: vscode.TreeView<unknown>
@@ -110,6 +114,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("anysola.open", () => void sendToChat(null)),
     vscode.commands.registerCommand("anysola.openNewWindow", () => createPanel()),
     vscode.commands.registerCommand("anysola.addSelection", () => void addSelection()),
+    vscode.commands.registerCommand("anysola.addFile", (uri: unknown, uris: unknown) => void addFiles(uri, uris)),
     vscode.commands.registerCommand("anysola.newSession", () => void sendToChat({ t: "newSession" })),
     vscode.commands.registerCommand("anysola.account", () => void sendToChat({ t: "account" })),
     vscode.commands.registerCommand("anysola.openSession", (id: unknown) => {
@@ -117,6 +122,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("anysola.renameSession", (row: unknown) => void renameSession(row)),
     vscode.commands.registerCommand("anysola.deleteSession", (row: unknown) => void deleteSession(row)),
+    vscode.commands.registerCommand("anysola.exportSession", (row: unknown) => void exportSession(row)),
+    vscode.commands.registerCommand("anysola.importSession", () => void importSession()),
     vscode.commands.registerCommand("anysola.deleteAllSessions", () => void deleteAllSessions()),
     vscode.commands.registerCommand("anysola.managePermissions", () => void managePermissions()),
     vscode.commands.registerCommand("anysola.openSettings", () => void vscode.commands.executeCommand("workbench.action.openSettings", "@ext:anysola.anysola-code")),
@@ -336,6 +343,7 @@ function setup(holder: Holder): void {
   holder.onDidDispose(() => {
     surfaces.delete(holder)
     listening.delete(holder)
+    draftImages.delete(holder)
     if (lastNative === holder) lastNative = null
   })
   startHost()
@@ -369,10 +377,34 @@ async function onMessage(panel: Holder, m: unknown): Promise<void> {
       for (const message of [...(queued.get(panel) ?? []), ...("reveal" in panel ? [] : toViewLater)]) void panel.webview.postMessage(message)
       queued.delete(panel)
       if (!("reveal" in panel)) toViewLater.length = 0
+      {
+        const images = draftImages.get(panel)
+        if (images?.length) void panel.webview.postMessage({ t: "draftImages", images })
+      }
       return
     case "cmd":
-      if (typeof m.name === "string" && Object.hasOwn(PAGE_COMMANDS, m.name)) void vscode.commands.executeCommand(PAGE_COMMANDS[m.name]!)
+      if (typeof m.name !== "string") return
+      // The one command that is about a session: the id is checked against the folder's rows, as a tree row is.
+      if (m.name === "renameSession") return void (typeof m.sessionId === "string" && m.sessionId.length <= 256 ? renameSession({ id: m.sessionId }) : undefined)
+      if (Object.hasOwn(PAGE_COMMANDS, m.name)) void vscode.commands.executeCommand(PAGE_COMMANDS[m.name]!)
       return
+    case "draftImages": {
+      const images = validDraft(m.images)
+      if (!images) return
+      if (images.length) draftImages.set(panel, images)
+      else draftImages.delete(panel)
+      return
+    }
+    case "pickImages": {
+      if (!isId(m.id)) return
+      reply(m.id, await pickImages())
+      return
+    }
+    case "droppedUris": {
+      if (!isId(m.id)) return
+      reply(m.id, await droppedUris(m.uris))
+      return
+    }
     case "confirm": {
       // A native modal: the page cannot show a dialog of its own.
       if (!isId(m.id)) return
@@ -633,6 +665,32 @@ async function deleteSession(arg: unknown): Promise<void> {
   }
 }
 
+async function exportSession(arg: unknown): Promise<void> {
+  const row = sessionsTree.row(arg)
+  if (!row) return
+  try {
+    // The host asks where to save (requests.ts answers its dialog); null: cancelled.
+    const path = await (await ready()).invoke("export_session", { directory: row.directory, sessionId: row.id })
+    if (typeof path === "string") void vscode.window.showInformationMessage(`Exported to ${path}`)
+  } catch (e) {
+    void vscode.window.showErrorMessage(`Anysola Code: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+async function importSession(): Promise<void> {
+  const directory = workspaceFolder()
+  if (!directory) return void vscode.window.showInformationMessage("Open a folder first.")
+  try {
+    const row = await (await ready()).invoke("import_session", { directory })
+    if (!isObject(row) || typeof row.id !== "string") return
+    sessionsTree.refresh()
+    sessionsChanged()
+    await sendToChat({ t: "openSession", sessionId: row.id })
+  } catch (e) {
+    void vscode.window.showErrorMessage(`Anysola Code: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
 async function deleteAllSessions(): Promise<void> {
   if (!(await confirm("Delete all sessions?", "Delete All", "Every session of every folder is removed from this computer, not only this folder's. Sessions with a turn running are kept. Changes made to your files stay."))) return
   try {
@@ -745,7 +803,7 @@ async function addSelection(): Promise<void> {
   const now = editor ? describe(editor) : lastEditor
   if (!now) return
   const sel = now.selection
-  const mention = `@${now.file}${sel ? ` (lines ${sel.start}${sel.end > sel.start ? `-${sel.end}` : ""})` : ""} `
+  const mention = `${mentionOf(now.file)}${sel ? ` (lines ${sel.start}${sel.end > sel.start ? `-${sel.end}` : ""})` : ""} `
   await sendToChat({ t: "mention", text: mention })
 }
 
@@ -771,6 +829,105 @@ async function sendToChat(message: unknown): Promise<void> {
 }
 
 const FOCUS = { t: "focus" }
+
+// ---------------------------------------------------------------- images and files handed to the chat
+
+/** VS Code's file dialog for images; the page never names a path. Refused files are said in a warning, the good ones still go. */
+async function pickImages(): Promise<{ ok: Attachment[] } | { err: string }> {
+  try {
+    const picked = await vscode.window.showOpenDialog({ canSelectMany: true, canSelectFolders: false, filters: { Images: ["png", "jpg", "jpeg", "gif", "webp"] }, openLabel: "Attach" })
+    if (!picked || picked.length === 0) return { ok: [] }
+    const images: Attachment[] = []
+    const refused: string[] = []
+    for (const uri of picked) {
+      const name = plainName(uri.path)
+      if (images.length >= IMAGE_MAX_COUNT) {
+        refused.push(`${name} (at most ${IMAGE_MAX_COUNT} images)`)
+        continue
+      }
+      try {
+        const stat = await vscode.workspace.fs.stat(uri)
+        if (stat.size > IMAGE_MAX_BYTES) {
+          refused.push(`${name} (over 5 MB)`)
+          continue
+        }
+        const bytes = await vscode.workspace.fs.readFile(uri)
+        const mime = bytes.length > IMAGE_MAX_BYTES ? null : sniffImage(bytes)
+        if (!mime) {
+          refused.push(`${name} (not a PNG, JPEG, GIF or WebP image)`)
+          continue
+        }
+        images.push({ mime, data: Buffer.from(bytes).toString("base64"), name })
+      } catch {
+        refused.push(`${name} (could not be read)`)
+      }
+    }
+    if (refused.length) void vscode.window.showWarningMessage(`Not attached: ${refused.slice(0, 5).join(", ")}${refused.length > 5 ? `, and ${refused.length - 5} more` : ""}.`)
+    return { ok: images }
+  } catch (e) {
+    return { err: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/** Mentions for files and folders: what Alt+K and `describe` mention for the editor, with the same policy. */
+async function mentionsOf(uris: vscode.Uri[]): Promise<string | null> {
+  const folderUri = vscode.workspace.workspaceFolders?.find((f) => f.uri.scheme === "file")?.uri
+  const folder = workspaceFolder()
+  const list: Mention[] = []
+  for (const uri of uris) {
+    // Only this window's own kind of location: a `vscode-remote:` or `untitled:` URI has no path the agent can read.
+    if (uri.scheme !== (folderUri?.scheme ?? "file") || uri.authority !== (folderUri?.authority ?? "")) continue
+    let dir = false
+    try {
+      dir = ((await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory) !== 0
+    } catch {
+      continue
+    }
+    list.push(mentionFor(folder, uri.fsPath, dir))
+  }
+  // A file outside the folder or a key / credentials file is not mentioned silently.
+  const risky = list.filter((m) => m.risk)
+  let kept = list
+  if (risky.length) {
+    const outside = risky.filter((m) => m.risk === "outside").length
+    const what = outside && outside < risky.length ? "outside this folder or may hold secrets" : outside ? "outside this folder" : "may hold secrets"
+    const names = risky.slice(0, 5).map((m) => m.label).join(", ") + (risky.length > 5 ? `, and ${risky.length - 5} more` : "")
+    const yes = await confirm(`Add ${risky.length === 1 ? "a file that is" : `${risky.length} files that are`} ${what}?`, "Add", `${names}\n\nThe agent will be able to read ${risky.length === 1 ? "it" : "them"}.`)
+    if (!yes) kept = list.filter((m) => !m.risk)
+  }
+  return joinMentions(kept)
+}
+
+async function droppedUris(v: unknown): Promise<{ ok: string | null } | { err: string }> {
+  if (!Array.isArray(v) || v.length > 50) return { err: "Bad request." }
+  const uris: vscode.Uri[] = []
+  for (const s of v) {
+    if (typeof s !== "string" || s.length === 0 || s.length > 4096) continue
+    try {
+      uris.push(vscode.Uri.parse(s, true))
+    } catch {
+      // Not a URI: ignored.
+    }
+  }
+  try {
+    return { ok: await mentionsOf(uris) }
+  } catch (e) {
+    return { err: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/** "Add to Chat" on Explorer rows and editor tabs: VS Code passes `(uri, uris[])`; none: the file in the editor. */
+async function addFiles(uri: unknown, uris: unknown): Promise<void> {
+  const list = (Array.isArray(uris) ? uris : [uri]).filter((u): u is vscode.Uri => u instanceof vscode.Uri).slice(0, 50)
+  if (list.length === 0 && !(uri instanceof vscode.Uri) && lastEditor) list.push(vscode.Uri.file(lastEditor.abs))
+  if (list.length === 0) return void vscode.window.showInformationMessage("Open a file or pick one in the Explorer first.")
+  try {
+    const text = await mentionsOf(list)
+    if (text) await sendToChat({ t: "mention", text: text + " " })
+  } catch (e) {
+    void vscode.window.showErrorMessage(`Anysola Code: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
 
 // ---------------------------------------------------------------- the sessions of this folder
 

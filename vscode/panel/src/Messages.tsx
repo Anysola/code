@@ -1,9 +1,13 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import type { FileDiff, Item } from "../../../desktop/src/bridge"
 import { Icon } from "./Icon"
 import { Markdown } from "./Markdown"
-import { cancelQueued, type Chat } from "./store"
+import { Rewound } from "./MessagesEnd"
+import { BackgroundRow, QueueRows } from "./MessagesQueue"
+import { CopyButton, UserMessage } from "./MessagesUser"
+import { type Chat } from "./store"
 import { basename, openFile, plural } from "./util"
+import "./messages.css"
 
 type Tool = Extract<Item, { kind: "tool" }>
 type Block = { kind: "item"; item: Item } | { kind: "lookups"; tools: Tool[] }
@@ -23,13 +27,44 @@ function blocks(items: Item[]): Block[] {
   return out.map((b) => (b.kind === "lookups" && b.tools.length === 1 ? { kind: "item", item: b.tools[0]! } : b))
 }
 
+/** The text of each reply: every assistant text between two user messages. */
+type Shown = Block | { kind: "copy"; id: string; text: string }
+
+function withCopies(list: Block[], streaming: boolean): Shown[] {
+  const out: Shown[] = []
+  let reply: string[] = []
+  let n = 0
+  const close = () => {
+    if (reply.length) out.push({ kind: "copy", id: `copy:${n++}`, text: reply.join("\n\n") })
+    reply = []
+  }
+  for (const b of list) {
+    if (b.kind === "item" && b.item.kind === "user") close()
+    else if (b.kind === "item" && b.item.kind === "text") reply.push(b.item.text)
+    out.push(b)
+  }
+  if (!streaming) close()
+  return out
+}
+
 export function Messages({ chat }: { chat: Chat }) {
-  const list = blocks(chat.items)
+  const busy = chat.status.kind === "working" || chat.status.kind === "retrying" || chat.creating
+  const streaming = busy || chat.live.some((l) => l.kind === "text")
+  const list = withCopies(blocks(chat.items), streaming)
   return (
     <>
       {list.map((b, i) =>
-        b.kind === "lookups" ? <Lookups key={b.tools[0]!.id} tools={b.tools} directory={chat.directory} /> : <Row key={b.item.id + i} item={b.item} directory={chat.directory} />
+        b.kind === "copy" ? (
+          <div className="turn-end" key={b.id}>
+            <CopyButton text={b.text} label="Copy reply" />
+          </div>
+        ) : b.kind === "lookups" ? (
+          <Lookups key={b.tools[0]!.id} tools={b.tools} directory={chat.directory} />
+        ) : (
+          <Row key={b.item.id + i} item={b.item} directory={chat.directory} sessionId={chat.sessionId} running={busy} />
+        )
       )}
+      {chat.revert && <Rewound revert={chat.revert} />}
       {chat.live.map((l) =>
         l.kind === "text" ? (
           <div className="msg assistant" key={l.key}>
@@ -42,46 +77,16 @@ export function Messages({ chat }: { chat: Chat }) {
           <Icon name="loading" spin /> Thinking
         </div>
       )}
-      {chat.queued.map((q) => (
-        <div className="msg user queued" key={q.id}>
-          <div className="bubble">{q.text}</div>
-          <div className="queued-bar">
-            <span>Waits for this reply</span>
-            <button className="link" onClick={() => void cancelQueued(q)}>
-              Edit
-            </button>
-          </div>
-        </div>
-      ))}
+      <QueueRows queued={chat.queued} busy={busy} />
+      <BackgroundRow list={chat.background} />
     </>
   )
 }
 
-function Row({ item, directory }: { item: Item; directory: string }) {
+function Row({ item, directory, sessionId, running }: { item: Item; directory: string; sessionId: string | null; running: boolean }) {
   switch (item.kind) {
-    case "user": {
-      // The editor context the panel attached ("@file (lines a-b)" and a blank line) shows as a chip, not as text.
-      const ctx = /^@(\S+)(?: \(lines (\d+)(?:-(\d+))?\))?\n\n([\s\S]*)$/.exec(item.text)
-      const text = ctx ? ctx[4]! : item.text
-      return (
-        <div className="msg user">
-          {ctx && (
-            <button className="chip ctx" title={`Open ${ctx[1]}`} onClick={() => openFile(directory, ctx[1]!, Number(ctx[2] ?? 1))}>
-              <Icon name={ctx[2] ? "selection" : "file"} />
-              <span className="chip-text">
-                {basename(ctx[1]!)}
-                {ctx[2] && `:${ctx[2]}${ctx[3] ? `-${ctx[3]}` : ""}`}
-              </span>
-            </button>
-          )}
-          <div className="bubble">
-            {text}
-            {item.images > 0 && <div className="muted small">{plural(item.images, "image")}</div>}
-          </div>
-          {item.declined && <div className="muted small tag">Declined, not sent with the conversation</div>}
-        </div>
-      )
-    }
+    case "user":
+      return <UserMessage item={item} directory={directory} sessionId={sessionId} running={running} />
     case "text":
       return (
         <div className="msg assistant">
@@ -310,20 +315,35 @@ export function Diff({ file, directory, compact = false }: { file: FileDiff; dir
   )
 }
 
-/** Keeps the end of the conversation in view while it grows, unless the reader scrolled up. */
+/** Keeps the end of the conversation in view while it grows, unless the reader scrolled up. `away`: they did;
+ * `fresh`: and something arrived since. */
 export function useStick(deps: unknown[]) {
   const box = useRef<HTMLDivElement>(null)
   const stuck = useRef(true)
+  const [away, setAway] = useState(false)
+  const [fresh, setFresh] = useState(false)
   useLayoutEffect(() => {
     const el = box.current
-    if (el && stuck.current) el.scrollTop = el.scrollHeight
+    if (!el) return
+    if (stuck.current) el.scrollTop = el.scrollHeight
+    else setFresh(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps)
   const onScroll = () => {
     const el = box.current
-    if (el) stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+    if (!el) return
+    stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+    setAway(!stuck.current)
+    if (stuck.current) setFresh(false)
   }
-  return { box, onScroll, stick: () => (stuck.current = true) }
+  const stick = useCallback(() => {
+    stuck.current = true
+    setAway(false)
+    setFresh(false)
+    const el = box.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [])
+  return { box, onScroll, stick, away, fresh }
 }
 
 export { basename }

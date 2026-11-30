@@ -1,0 +1,50 @@
+/* The conversation's actions: message toolbar, sent images, rewind strip, queue, background commands, jump button. */
+.msg.user { position: relative; }
+.msg-actions { display: flex; gap: 0; justify-content: flex-end; height: 22px; opacity: 0; transition: opacity 0.12s; }
+.msg.user:hover .msg-actions, .msg-actions:focus-within { opacity: 1; }
+.turn-end { display: flex; margin-top: -4px; opacity: 0; transition: opacity 0.12s; }
+.turn-end:hover, .turn-end:focus-within { opacity: 1; }
+.turn-end .icon-button { width: 20px; height: 20px; }
+
+.thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; white-space: normal; }
+.thumb { width: 56px; height: 56px; border-radius: 4px; overflow: hidden; background: var(--vscode-textCodeBlock-background); border: 1px solid var(--vscode-widget-border, transparent); padding: 0; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb.blank { display: inline-block; }
+.lightbox { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; background: rgba(0, 0, 0, 0.72); outline: none; }
+.lightbox img { max-width: 100%; max-height: calc(100% - 40px); object-fit: contain; border-radius: 4px; }
+.lightbox-bar { display: flex; align-items: center; gap: 6px; padding: 2px 6px; border-radius: 6px; background: var(--vscode-editorWidget-background); color: var(--vscode-foreground); }
+
+.msg.user.editing { align-items: stretch; padding: 6px; border-radius: 6px; background: var(--vscode-input-background); border: 1px solid var(--vscode-focusBorder); }
+.edit-area { width: 100%; resize: none; background: transparent; color: var(--vscode-input-foreground); border: 0; outline: 0; font: inherit; line-height: 1.45; padding: 2px 4px; }
+.edit-bar { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.edit-bar .muted { margin-right: auto; min-width: 140px; }
+
+.rewound { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-radius: 6px; background: var(--vscode-textCodeBlock-background); border: 1px solid var(--vscode-widget-border, transparent); }
+.rewound-head { display: flex; align-items: center; gap: 6px; }
+.rewound-text { flex: 1; min-width: 0; }
+.rewound-files { list-style: none; margin: 0; padding: 0 0 0 20px; display: flex; flex-direction: column; gap: 2px; }
+.rewound-files li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rewound-status { width: 52px; flex: none; }
+
+.outcome { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
+.outcome .codicon { vertical-align: text-bottom; }
+
+.queue { display: flex; flex-direction: column; gap: 3px; }
+.queue-head { display: flex; align-items: center; gap: 8px; font-size: 0.92em; color: var(--vscode-descriptionForeground); }
+.queue-head > span { flex: 1; min-width: 0; }
+.queue-row { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 0 4px 0 8px; border-radius: 4px; background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent)); }
+.queue-state { flex: none; font-size: 0.88em; color: var(--vscode-descriptionForeground); }
+.queue-text { flex: 1; min-width: 0; }
+.queue-images { flex: none; display: inline-flex; align-items: center; gap: 3px; }
+.queue-buttons { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.queue-buttons .link { padding: 0 4px; }
+
+.background { display: flex; flex-direction: column; color: var(--vscode-descriptionForeground); font-size: 0.95em; }
+.background .tool-head { align-self: flex-start; }
+.background-row { display: flex; align-items: center; gap: 6px; padding-left: 22px; min-height: 24px; }
+.background-row .mono { flex: 1; min-width: 0; color: var(--vscode-foreground); }
+
+.jump-wrap { position: sticky; bottom: 0; height: 0; z-index: 5; }
+.jump { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 12px; background: var(--vscode-editorWidget-background); color: var(--vscode-foreground); border: 1px solid var(--vscode-widget-border, var(--vscode-focusBorder)); box-shadow: 0 1px 4px var(--vscode-widget-shadow); white-space: nowrap; }
+.jump:hover { background: var(--vscode-list-hoverBackground); }
+.jump.fresh { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border-color: transparent; }
