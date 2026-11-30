@@ -139,6 +139,8 @@ Post-edit LSP diagnostics are on by default for projects you approve: opening a 
 language servers asks for approval before starting any server (since language servers run a project's own config,
 plugins, and build tooling outside the shell sandbox). Adding a new language ecosystem asks again, revoking stops
 running servers immediately, and `"lsp": false` in your own or project config disables LSP without asking.
+In VS Code (1.8.5+) the agent first reads the Problems VS Code already shows for a file you have open there: it
+never opens a file and starts nothing for this, so it needs no approval, and `"lsp": false` turns it off as well.
 
 A branch made from an older session (from before worktrees) starts from the main folder's current commit with
 only that session's own files as they were then; other uncommitted changes of the main folder aren't in it.
