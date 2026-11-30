@@ -16,7 +16,8 @@ export function mentionAt(text: string, caret: number): { kind: "/" | "@"; query
   return at ? { kind: "@", query: at[2]!, start: before.length - at[2]!.length - 1 } : null
 }
 
-export type DraftKind = "mention" | "restore" | "edit"
+/** `unrewind`: Redo takes back the text a rewind put in front of the box, only where it still is as it was put. */
+export type DraftKind = "mention" | "restore" | "edit" | "unrewind"
 
 /**
  * What the message box becomes when something arrives for it. It never replaces what is typed:
@@ -31,6 +32,11 @@ export function applyDraft(text: string, caret: number | null, kind: DraftKind, 
     const lead = before && !/\s$/.test(before) ? " " : ""
     const tail = /^\s/.test(after) ? "" : " "
     return { text: before + lead + incoming + tail + after, caret: before.length + lead.length + incoming.length + 1 }
+  }
+  if (kind === "unrewind") {
+    if (text === incoming) return { text: "", caret: 0 }
+    if (text.startsWith(`${incoming}\n\n`)) return { text: text.slice(incoming.length + 2), caret: 0 }
+    return { text, caret: caret ?? text.length }
   }
   if (kind === "edit") return { text: text.trim() ? `${incoming}\n\n${text}` : incoming, caret: incoming.length }
   if (!text.trim()) return { text: incoming, caret: incoming.length }

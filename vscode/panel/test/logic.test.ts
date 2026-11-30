@@ -54,3 +54,11 @@ test("Restore on the unsent note puts the unsent message in front of what was ty
   assert.equal(r.text, "unsent one\n\ntyped since")
   assert.equal(r.caret, "unsent one".length)
 })
+
+test("Redo takes back only the rewound text, where it still is as it was put", () => {
+  assert.deepEqual(applyDraft("fix the bug", 3, "unrewind", "fix the bug"), { text: "", caret: 0 })
+  assert.equal(applyDraft("fix the bug\n\ntyped", 3, "unrewind", "fix the bug").text, "typed")
+  // The user changed it: it stays.
+  assert.equal(applyDraft("fix the bug now", 3, "unrewind", "fix the bug").text, "fix the bug now")
+  assert.equal(applyDraft("", null, "unrewind", "fix the bug").text, "")
+})

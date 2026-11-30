@@ -5,27 +5,35 @@ import { useSyncExternalStore } from "react"
 
 import type {
   Account,
+  AsideResult,
+  Attachment,
+  BackgroundCommand,
+  Context,
   CoreEvent,
   ErrorKind,
   FormAnswer,
   Info,
   Item,
+  MemoryFiles,
+  MemoryScope,
   Mode,
   Opened,
   Palette,
   PendingRequest,
   PermissionReply,
   Queued,
+  Revert,
   SendRequest,
   SessionRow,
+  Todo,
   TrustItem,
   TrustKind,
   View,
 } from "../../../desktop/src/bridge"
 import { withPackUse } from "../../../desktop/src/tokens"
 import { samePath } from "../../extension/src/paths.ts"
-import { mentionOf } from "./logic"
-import { confirm, hello, invoke, onAuthChanged, onContext, onCore, onFocus, onHostState, onMention, onNav, onSessions, onSettings, openUrl, saveState, savedState, type EditorContext, type HostState, type Nav, type Settings } from "./host"
+import { mentionOf, type DraftKind } from "./logic"
+import { confirm, hello, invoke, onAuthChanged, onContext, onCore, onDraftImages, onFocus, onHostState, onMention, onNav, onSessions, onSettings, openUrl, rememberImages, saveState, savedState, type EditorContext, type HostState, type Nav, type Settings } from "./host"
 
 export type PickedMode = Mode | "plan"
 
@@ -34,7 +42,7 @@ export type Status =
   | { kind: "working"; since: number }
   | { kind: "retrying"; attempt: number; error: string }
   | { kind: "failed"; error: string; errorKind?: ErrorKind; /** The message never started and came back to the box. */ unsent?: boolean }
-  | { kind: "stopped" }
+  | { kind: "stopped"; /** Why the turn stopped, when it was not the user: the session's budget, or a declined prompt. */ reason?: "budget" | "declined" }
 
 /** Text a reply is writing, from `text` / `reasoning` events, until the stored message takes over. */
 export type Live = { key: string; kind: "text" | "reasoning"; text: string }
@@ -52,11 +60,19 @@ export type Chat = {
   loading: boolean
   /** The first message is making the session: a second one waits for its id. */
   creating: boolean
+  /** From the session's `View`: how full the context is, the agent's task list, a staged rewind, background commands. */
+  context: Context | null
+  todos: Todo[]
+  revert: Revert | null
+  background: BackgroundCommand[]
 }
+
+/** A `/btw` side question and its answer (not part of the conversation). */
+export type Aside = { n: number; question: string; state: "loading" | "done" | "error"; text: string | null; error: string | null }
 
 /** Something that arrives for the message box. The box is the one writer of its text: these are applied by it, in order,
  * when it is on the page (an operation that arrives while it is not waits for it). */
-export type DraftOp = { id: number; kind: "mention" | "restore" | "edit"; text: string }
+export type DraftOp = { id: number; kind: DraftKind; text: string }
 
 export type Login = { url: string; code: string } | { starting: true } | null
 
@@ -99,6 +115,10 @@ export type State = {
   page: "chat" | "account"
   /** What the folder's project files want to run, with the user's answer for each. */
   trust: TrustItem[]
+  /** Images that go with the next message (pasted, dropped or picked). */
+  images: Attachment[]
+  /** The open session's `/btw` side question. */
+  aside: Aside | null
 }
 
 const ROOT = document.documentElement
@@ -131,6 +151,8 @@ let state: State = {
   settings: { defaultMode: "edits", defaultModel: "", attachEditorContext: true },
   page: "chat",
   trust: [],
+  images: [],
+  aside: null,
 }
 
 const subs = new Set<() => void>()
@@ -201,6 +223,20 @@ const emptyChat = (directory: string): Chat => ({
   stopping: false,
   loading: false,
   creating: false,
+  context: null,
+  todos: [],
+  revert: null,
+  background: [],
+})
+
+/** What a session's `View` brings to the chat besides its rows. */
+const viewPatch = (view: View): Partial<Chat> => ({
+  items: view.items,
+  queued: view.queued ?? [],
+  context: view.context ?? null,
+  todos: view.todos ?? [],
+  revert: view.revert ?? null,
+  background: view.background ?? [],
 })
 
 // ---------------------------------------------------------------------------
@@ -255,6 +291,8 @@ export function start() {
   onCore(onEvent)
   onContext((editor) => set({ editor }))
   onMention((text) => pushOp("mention", text))
+  // The images of the draft, kept by the extension while the page was hidden (they are too big for the page's state).
+  onDraftImages((images) => set({ images }))
   onFocus(wantFocus)
   onSettings(applySettings)
   onSessions((removed) => {
@@ -334,7 +372,8 @@ function clearSignedIn(auth: "out" | "fault" = "out", note: string | null = null
   creatingId = null
   stopAfterCreate = false
   stopOnStart = null
-  set({ auth, authNote: note, chat: null, sessions: [], asks: [], account: null, trust: [], page: "chat", info: null, unsent: null })
+  set({ auth, authNote: note, chat: null, sessions: [], asks: [], account: null, trust: [], page: "chat", info: null, unsent: null, aside: null })
+  setImages([])
   persist()
 }
 
@@ -567,8 +606,7 @@ function applyOpened(o: Opened) {
   setChat(
     (c) => ({
       title: o.session.title,
-      items: o.view.items,
-      queued: o.view.queued ?? [],
+      ...viewPatch(o.view),
       loading: false,
       status: busy_ ? (c.status.kind === "working" ? c.status : { kind: "working", since: Date.now() }) : c.status.kind === "failed" ? c.status : trailingError(o.view.items) ?? { kind: "idle" },
     }),
@@ -579,6 +617,7 @@ function applyOpened(o: Opened) {
 
 export async function openSession(row: SessionRow) {
   const directory = row.directory
+  closeAside()
   set({ chat: { ...emptyChat(directory), sessionId: row.id, title: row.title, loading: true }, asks: [], sentEditor: null, unsent: null })
   persist()
   try {
@@ -600,6 +639,7 @@ export async function newSession(restore?: Partial<Pick<Saved, "mode" | "model" 
   // The session itself is made by the first message.
   const mode = restore?.mode ?? state.settings.defaultMode
   void loadAccount()
+  closeAside()
   set({ chat: emptyChat(directory), asks: [], sentEditor: null, unsent: null, mode, page: "chat" })
   stopAfterCreate = false
   persist()
@@ -636,8 +676,7 @@ async function refresh(sessionId: string) {
     if (n !== reads) return
     setChat(
       (c) => ({
-        items: view.items,
-        queued: view.queued ?? [],
+        ...viewPatch(view),
         // Only the same message's stored text ends its streaming: another turn may say the same words.
         live: c.live.filter((l) => {
           const message = l.key.slice(0, l.key.lastIndexOf(":") + 1)
@@ -694,19 +733,74 @@ let stopAfterCreate = false
 /** A deferred Stop is sent again when its session's turn starts: `prompt` can answer before the turn is registered. */
 let stopOnStart: { directory: string; sessionId: string } | null = null
 
-/** True when the message went (or was handed to the host); false when it was not taken and its text stays in the box. */
+/** `/memory` and `/btw` are the panel's own: never sent to the model as a message. */
+export const OWN_COMMAND = /^\/(memory|btw)(\s|$)/
+export const OWN_COMMAND_SAID = "/memory and /btw lines aren't sent as messages. Type the note or question after them."
+
+/** The largest image the core takes (its own check is on the base64 text, `crates/core/src/media.rs`). */
+export const IMAGE_MAX = 5 * 1024 * 1024
+export const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
+/** At most this many images go with one message. */
+export const IMAGE_COUNT = 10
+
+/** The draft's images; the extension keeps a copy for when this page is hidden and loaded again. */
+export function setImages(images: Attachment[]) {
+  set({ images })
+  rememberImages(images)
+}
+/** Adds images to the draft; what can't go (not an image the model takes, too big, too many) is named in a notice. */
+export function addImages(more: Attachment[]) {
+  const ok: Attachment[] = []
+  const refused: string[] = []
+  for (const a of more) {
+    if (!IMAGE_TYPES.has(a.mime)) refused.push(`${a.name || "That file"} isn't a PNG, JPEG, GIF or WebP image.`)
+    else if (a.data.length > Math.ceil(IMAGE_MAX / 3) * 4) refused.push(`${a.name || "That image"} is over 5 MB.`)
+    else if (state.images.length + ok.length >= IMAGE_COUNT) refused.push(`At most ${IMAGE_COUNT} images go with one message.`)
+    else ok.push(a)
+  }
+  if (ok.length) setImages([...state.images, ...ok])
+  if (refused.length) set({ notice: [...new Set(refused)].join(" ") })
+}
+export const removeImage = (index: number) => setImages(state.images.filter((_, i) => i !== index))
+
+/** The images of the last message sent per session, so a message that never started gets them back too. */
+const sentImages = new Map<string, Attachment[]>()
+/** Images of a message that did not go come back to the draft (after any the user added since). */
+function restoreImages(images: Attachment[] | undefined) {
+  if (!images?.length) return
+  const have = new Set(state.images.map((a) => a.data))
+  setImages([...images.filter((a) => !have.has(a.data)), ...state.images].slice(0, IMAGE_COUNT))
+}
+
+/** True when the message went (or was handed to the host); false when it was not taken and its text stays in the box.
+ * The draft's images go with it (`state.images`): they leave the draft when the message is handed over. */
 export async function send(text: string, withEditor: boolean): Promise<boolean> {
   const chat = state.chat
-  if (!chat || !text.trim()) return false
+  const images = state.images
+  if (!chat || (!text.trim() && images.length === 0)) return false
+  if (OWN_COMMAND.test(text.trimStart())) {
+    set({ notice: OWN_COMMAND_SAID })
+    return false
+  }
   const first = chat.sessionId === null
   // A second message while the first is making its session has nowhere to go yet: it stays in the box.
   if (first && creating) {
     pushOp("restore", text)
     return false
   }
+  const command = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim())
+  const known = command && state.palette?.commands.some((c) => c.name === command[1])
+  // A command takes no images: nothing is dropped without saying so.
+  if (known && images.length > 0) {
+    set({ notice: `/${command![1]} doesn't take images. Remove them, or send them in another message.` })
+    return false
+  }
   const mention = withEditor ? editorMention(state.editor) : null
   const full = mention ? `${mention}\n\n${text}` : text
   rememberSent(chat.sessionId ?? NEW, text)
+  if (rewound?.sessionId === chat.sessionId) rewound = null
+  sentImages.set(chat.sessionId ?? NEW, images)
+  if (images.length) setImages([])
   if (first) {
     creating = true
     stopAfterCreate = false
@@ -717,8 +811,6 @@ export async function send(text: string, withEditor: boolean): Promise<boolean> 
   if (!running) setChat({ status: { kind: "working", since: Date.now() } })
   const editorSent = withEditor ? editorKey(state.editor) : null
   const info = state.info
-  const command = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim())
-  const known = command && state.palette?.commands.some((c) => c.name === command[1])
   const skills = (state.palette?.skills ?? [])
     .map((k) => k.name)
     .filter((name) => new RegExp(`(^|\\s)@${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s|$)`).test(full))
@@ -729,7 +821,7 @@ export async function send(text: string, withEditor: boolean): Promise<boolean> 
     model: first ? (info?.modelId ?? null) : null,
     variant: first ? (info?.variant ?? null) : null,
     agent: first ? (info?.agent ?? (state.mode === "plan" ? "plan" : null)) : null,
-    files: [],
+    files: images,
     skills,
     // Always the open folder, so the editors show the agent's edits: never a worktree from here.
     place: "folder",
@@ -765,6 +857,7 @@ export async function send(text: string, withEditor: boolean): Promise<boolean> 
     return true
   } catch (e) {
     pushOp("restore", text)
+    restoreImages(images)
     // `failed.kind` is only known from an event; the text of an unreachable service says it as well.
     setChat(running ? { stopping: false } : { stopping: false, status: { kind: "failed", error: message(e) } })
     if (first) stopAfterCreate = false
@@ -786,6 +879,10 @@ function adopt(sessionId: string) {
   if (sent[NEW] !== undefined) {
     sent[sessionId] = sent[NEW]!
     delete sent[NEW]
+  }
+  if (sentImages.has(NEW)) {
+    sentImages.set(sessionId, sentImages.get(NEW)!)
+    sentImages.delete(NEW)
   }
   persist()
   void loadSessions()
@@ -839,6 +936,260 @@ export async function cancelQueued(q: Queued) {
     pushOp("edit", q.text)
   } catch (e) {
     set({ notice: message(e) })
+  }
+}
+
+/** Remove: the queued message is dropped (its text does not come back). */
+export async function removeQueued(q: Queued) {
+  const chat = state.chat
+  if (!chat?.sessionId) return
+  try {
+    const view = await invoke<View | null>("queue_cancel", { directory: chat.directory, sessionId: chat.sessionId, id: q.id })
+    if (view) setChat({ queued: view.queued ?? [] }, chat.sessionId)
+    else void refresh(chat.sessionId)
+  } catch (e) {
+    set({ notice: message(e) })
+  }
+}
+
+/** Send now: the queued message joins the running turn at its next step. */
+export async function queueSteer(q: Queued) {
+  const chat = state.chat
+  if (!chat?.sessionId) return
+  try {
+    const view = await invoke<View>("queue_steer", { directory: chat.directory, sessionId: chat.sessionId, id: q.id })
+    setChat({ queued: view.queued ?? [] }, chat.sessionId)
+  } catch (e) {
+    set({ notice: message(e) })
+    void refresh(chat.sessionId)
+  }
+}
+
+/** After a stop or a failure what waits in the queue does not run by itself: Send (all) runs it. */
+export async function queueSend() {
+  const chat = state.chat
+  if (!chat?.sessionId) return
+  const sessionId = chat.sessionId
+  setChat({ status: { kind: "working", since: Date.now() }, stopping: false }, sessionId)
+  try {
+    await invoke("queue_send", { directory: chat.directory, sessionId, mode: state.mode === "plan" ? "edits" : state.mode })
+    void refresh(sessionId)
+  } catch (e) {
+    setChat({ status: { kind: "failed", error: message(e) } }, sessionId)
+  }
+}
+
+/** The text a rewind put in the message box, so Redo can take it out again (when the user left it as it was). */
+let rewound: { sessionId: string; text: string } | null = null
+export const rewoundText = () => rewound
+
+/** Rewinds to before a message: its turns are hidden, the files they changed are put back, and its text comes back to
+ * the message box (in front of what is typed there). Redo undoes it until the next message is sent. */
+export async function rewind(messageId: string) {
+  const chat = state.chat
+  if (!chat?.sessionId) return
+  const sessionId = chat.sessionId
+  const n = ++reads
+  try {
+    const { text, view, filesKept } = await invoke<{ text: string; view: View; filesKept: boolean; crossesApply: boolean }>("revert", { directory: chat.directory, sessionId, messageId })
+    if (n === reads) setChat({ ...viewPatch(view), live: [], status: { kind: "idle" } }, sessionId)
+    rewound = text ? { sessionId, text } : null
+    if (text) pushOp("edit", text)
+    if (filesKept) set({ notice: "This folder isn't a Git repository, so the files those turns changed stay as they are." })
+  } catch (e) {
+    set({ notice: message(e) })
+  }
+}
+
+/** Rewinds the last turn (`/undo`). */
+export async function undo() {
+  const last = lastUser(state.chat)
+  if (!last) return set({ notice: "Nothing to undo." })
+  await rewind(last.id)
+}
+
+/** Brings the rewound turns and their files back. The message box drops the rewound text only if it is still there as it
+ * was put (the box applies that: see `takeRewound`). */
+export async function redo() {
+  const chat = state.chat
+  if (!chat?.sessionId || !chat.revert) return
+  const sessionId = chat.sessionId
+  const n = ++reads
+  try {
+    const view = await invoke<View>("unrevert", { directory: chat.directory, sessionId })
+    if (n === reads) setChat(viewPatch(view), sessionId)
+    if (rewound?.sessionId === sessionId) pushOp("unrewind", rewound.text)
+    rewound = null
+  } catch (e) {
+    set({ notice: message(e) })
+  }
+}
+
+const lastUser = (chat: Chat | null) => {
+  const items = chat?.items ?? []
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]!
+    if (it.kind === "user") return it
+  }
+  return null
+}
+
+/** Sends a message again from where it was: with new text (edit), or as it was when `text` is null (retry). The turns
+ * after it are replaced. */
+export async function resendMessage(messageId: string, text: string | null) {
+  const chat = state.chat
+  if (!chat?.sessionId) return
+  const stored = chat.items.find((i) => i.id === messageId && i.kind === "user")
+  const sending = text ?? (stored?.kind === "user" ? stored.text : "")
+  if (OWN_COMMAND.test(sending.trimStart())) return set({ notice: OWN_COMMAND_SAID })
+  const sessionId = chat.sessionId
+  rewound = null
+  setChat({ status: { kind: "working", since: Date.now() }, live: [], revert: null, stopping: false }, sessionId)
+  try {
+    await invoke("resend", { directory: chat.directory, sessionId, messageId, text, mode: state.mode === "plan" ? "edits" : state.mode })
+    void refresh(sessionId)
+  } catch (e) {
+    setChat({ status: { kind: "failed", error: message(e) } }, sessionId)
+  }
+}
+
+/** Whether "Try again" can help after the last turn: not when the core said a retry won't (a declined prompt, a refusal). */
+export function canRetry(chat: Chat | null): boolean {
+  if (!chat?.sessionId) return false
+  const last = lastUser(chat)
+  if (!last || last.declined) return false
+  const tail = chat.items[chat.items.length - 1]
+  if (tail?.kind === "note" && tail.failed && tail.errorKind === "declined") return false
+  if (chat.status.kind === "failed") return !chat.status.unsent && chat.status.errorKind !== "auth" && chat.status.errorKind !== "access" && !(tail?.kind === "error" && tail.retry === false)
+  return tail?.kind === "error" && tail.retry !== false
+}
+
+/** "Try again": sends the last message again (`/retry`). */
+export async function retry() {
+  const chat = state.chat
+  if (!canRetry(chat)) return set({ notice: "Sending again won't help with this one." })
+  await resendMessage(lastUser(chat)!.id, null)
+}
+
+/** Plan approved: the session switches to Build (and the picker to Edits) and carries the plan out. */
+export async function buildPlan() {
+  const chat = state.chat
+  if (!chat?.sessionId) return
+  await pickMode("edits")
+  if (state.chat?.sessionId === chat.sessionId) await send("Go ahead with the plan.", false)
+}
+
+/** A sent message's images, as data URLs (read when they are shown). */
+export async function messageImages(messageId: string): Promise<string[]> {
+  const chat = state.chat
+  if (!chat?.sessionId) return []
+  try {
+    return await invoke<string[]>("message_images", { directory: chat.directory, sessionId: chat.sessionId, messageId })
+  } catch {
+    return []
+  }
+}
+
+/** Stops a command the agent left running in the background. */
+export async function stopBackground(id: string) {
+  const chat = state.chat
+  if (!chat?.sessionId) return
+  try {
+    await invoke<boolean>("background_stop", { directory: chat.directory, id })
+  } catch (e) {
+    set({ notice: message(e) })
+  }
+  void refresh(chat.sessionId)
+}
+
+/** Saves the open session to a file the user picks (VS Code's save dialog). */
+export async function exportSession() {
+  const chat = state.chat
+  if (!chat?.sessionId) return set({ notice: "There's nothing to export yet." })
+  try {
+    const path = await invoke<string | null>("export_session", { directory: chat.directory, sessionId: chat.sessionId })
+    if (path) set({ notice: `Exported to ${path}` })
+  } catch (e) {
+    set({ notice: plainLine(message(e), 300) })
+  }
+}
+
+/** Imports a session export into this folder (VS Code's open dialog), then opens it. */
+export async function importSession() {
+  const directory = state.chat?.directory ?? state.sessions[0]?.directory ?? state.folder
+  if (!directory) return
+  try {
+    const row = await invoke<SessionRow | null>("import_session", { directory })
+    if (!row) return
+    await loadSessions()
+    await openSession(state.sessions.find((r) => r.id === row.id) ?? row)
+  } catch (e) {
+    // The refusal may quote what the file holds: one bounded line.
+    set({ notice: plainLine(message(e), 300) })
+  }
+}
+
+/** `text` as one bounded line: controls, bidirectional and zero-width characters out. */
+function plainLine(text: string, max: number) {
+  // eslint-disable-next-line no-control-regex
+  const flat = text.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g, " ").replace(/\s+/g, " ").trim()
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
+}
+
+let asides = 0
+/** `/btw`: a side question to the open session; the answer is not part of the conversation. It replaces one shown. */
+export async function askAside(question: string) {
+  const chat = state.chat
+  const q = question.trim()
+  if (!q) return
+  if (!chat?.sessionId) return set({ notice: "Side questions are about a conversation: send a message first." })
+  const n = ++asides
+  const sessionId = chat.sessionId
+  set({ aside: { n, question: q, state: "loading", text: null, error: null } })
+  let result: AsideResult
+  try {
+    result = await invoke<AsideResult>("aside", { directory: chat.directory, sessionId, question: q })
+  } catch (e) {
+    result = { error: { kind: "other", message: message(e) } }
+  }
+  if (state.aside?.n !== n || state.chat?.sessionId !== sessionId) return
+  if ("text" in result) set({ aside: { n, question: q, state: "done", text: result.text, error: null } })
+  else if (result.error.kind === "cancelled") set({ aside: null })
+  else set({ aside: { n, question: q, state: "error", text: null, error: result.error.message } })
+}
+
+/** Closes the side question; one still loading is cancelled. */
+export function closeAside() {
+  const aside = state.aside
+  const chat = state.chat
+  if (!aside) return
+  set({ aside: null })
+  if (aside.state === "loading" && chat?.sessionId) void invoke("aside_cancel", { directory: chat.directory, sessionId: chat.sessionId }).catch(() => undefined)
+}
+
+/** Where `/memory` notes go: the folder's AGENTS.md and the personal one (absolute paths; either may not exist yet). */
+export async function memoryFiles(): Promise<MemoryFiles | null> {
+  const chat = state.chat
+  if (!chat) return null
+  try {
+    return await invoke<MemoryFiles>("memory_files", { directory: chat.directory, sessionId: chat.sessionId })
+  } catch (e) {
+    set({ notice: message(e) })
+    return null
+  }
+}
+
+/** `/memory`: adds a line to the project's or the personal AGENTS.md; the notice names the file. False when it failed. */
+export async function addMemory(scope: MemoryScope, text: string): Promise<boolean> {
+  const chat = state.chat
+  if (!chat || !text.trim()) return false
+  try {
+    const { path } = await invoke<{ path: string }>("add_memory", { directory: chat.directory, sessionId: chat.sessionId, scope, text: text.trim() })
+    set({ notice: `Added to ${path.replace(/^(\/home\/[^/]+|\/Users\/[^/]+|[A-Z]:\\Users\\[^\\]+)/i, "~")}` })
+    return true
+  } catch (e) {
+    set({ notice: message(e) })
+    return false
   }
 }
 
@@ -1011,6 +1362,7 @@ function onEvent(e: CoreEvent) {
         delete sent[id]
         persist()
       }
+      if (here) sentImages.delete(id)
       if (here) setChat((c) => ({ status: c.status.kind === "working" ? c.status : { kind: "working", since: Date.now() }, stopping: false }))
       break
     case "text":
@@ -1058,11 +1410,20 @@ function onEvent(e: CoreEvent) {
       }
       // Its asks end with it.
       drop((x) => x.type !== "form" && (x.sessionId === id || x.rootId === id))
-      if (e.type === "failed" && e.unsent) pushOp("restore", sent[id] ?? "")
+      if (e.type === "failed" && e.unsent) {
+        pushOp("restore", sent[id] ?? "")
+        restoreImages(sentImages.get(id))
+        sentImages.delete(id)
+      }
       setChat({
         live: [],
         stopping: false,
-        status: e.type === "done" ? { kind: "idle" } : e.type === "failed" ? { kind: "failed", error: e.error, errorKind: e.kind, unsent: e.type === "failed" && e.unsent === true } : { kind: "stopped" },
+        status:
+          e.type === "done"
+            ? { kind: "idle" }
+            : e.type === "failed"
+              ? { kind: "failed", error: e.error, errorKind: e.kind, unsent: e.unsent === true }
+              : { kind: "stopped", ...(e.reason !== "user" ? { reason: e.reason } : {}) },
       })
       if (e.type === "failed" && e.kind === "auth") void boot()
       void refresh(id)
@@ -1073,6 +1434,8 @@ function onEvent(e: CoreEvent) {
     case "refused":
       if (!here) break
       pushOp("restore", sent[id] ?? "")
+      restoreImages(sentImages.get(id))
+      sentImages.delete(id)
       setChat({ live: [], stopping: false, status: { kind: "failed", error: e.error, errorKind: e.kind } })
       void refresh(id)
       break

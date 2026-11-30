@@ -1,6 +1,6 @@
 // The page's one connection to the extension (vscode/PROTOCOL.md, "Webview <-> extension"). `acquireVsCodeApi()`
 // throws when called twice, so everything goes through this module.
-import type { CoreEvent } from "../../../desktop/src/bridge"
+import type { Attachment, CoreEvent } from "../../../desktop/src/bridge"
 
 interface VsCodeApi {
   postMessage(message: unknown): void
@@ -31,7 +31,11 @@ const listeners = {
   sessions: new Set<(removed: string[] | "all" | null) => void>(),
   focus: new Set<() => void>(),
   auth: new Set<() => void>(),
+  images: new Set<(images: Attachment[]) => void>(),
 }
+
+const isAttachment = (v: unknown): v is Attachment =>
+  !!v && typeof v === "object" && typeof (v as Attachment).mime === "string" && typeof (v as Attachment).data === "string" && typeof (v as Attachment).name === "string"
 
 window.addEventListener("message", (e: MessageEvent) => {
   // Only the extension's own page speaks here .
@@ -88,6 +92,13 @@ window.addEventListener("message", (e: MessageEvent) => {
     case "mention":
       if (typeof m.text === "string") for (const cb of [...listeners.mention]) cb(m.text)
       return
+    // The draft's images as the extension kept them (after `hello`: the page was hidden and loaded again).
+    case "draftImages":
+      if (Array.isArray(m.images)) {
+        const images = m.images.filter(isAttachment)
+        for (const cb of [...listeners.images]) cb(images)
+      }
+      return
   }
 })
 
@@ -106,8 +117,17 @@ export function invoke<T = unknown>(cmd: string, args?: Record<string, unknown>)
 
 export const openUrl = (url: string) => request("opener.url", { url }) as Promise<null>
 export const openDiff = (ask: Record<string, unknown>) => request("openDiff", ask) as Promise<null>
-export type PageCommand = "openTab" | "showLog" | "restart" | "openFolder" | "openSettings" | "openConfig" | "openInstructions" | "managePermissions" | "deleteAllSessions"
-export const command = (name: PageCommand) => api.postMessage({ t: "cmd", name })
+export type PageCommand = "openTab" | "showLog" | "restart" | "openFolder" | "openSettings" | "openConfig" | "openInstructions" | "managePermissions" | "deleteAllSessions" | "renameSession"
+/** `sessionId`: the session a command is about (`renameSession`); the extension checks it is one of the folder's. */
+export const command = (name: PageCommand, sessionId?: string) => api.postMessage({ t: "cmd", name, ...(sessionId ? { sessionId } : {}) })
+/** VS Code's own file dialog for images: the extension reads the files the user picked (never a path the page names). */
+export const pickImages = () => request("pickImages", {}) as Promise<Attachment[]>
+/** Files or folders dropped on the chat (VS Code's Explorer or editor tabs, as `uri-list`): the extension answers with
+ * the mention text for them (only paths it would mention itself), or null. Image files dropped from the OS come as
+ * `File`s and are read by the page. */
+export const droppedUris = (uris: string[]) => request("droppedUris", { uris }) as Promise<string | null>
+/** The draft's images, kept by the extension while the page is hidden (they are too big for the page's own state). */
+export const rememberImages = (images: Attachment[]) => api.postMessage({ t: "draftImages", images })
 /** A question in VS Code's own modal; true only when the user chose the action. */
 export const confirm = (message: string, action: string, detail?: string) => request("confirm", { message, action, ...(detail ? { detail } : {}) }) as Promise<boolean>
 
@@ -124,6 +144,7 @@ export const onSessions = (cb: (removed: string[] | "all" | null) => void) => su
 export const onFocus = (cb: () => void) => subscribe(listeners.focus, cb)
 export const onAuthChanged = (cb: () => void) => subscribe(listeners.auth, cb)
 export const onMention = (cb: (text: string) => void) => subscribe(listeners.mention, cb)
+export const onDraftImages = (cb: (images: Attachment[]) => void) => subscribe(listeners.images, cb)
 
 /** What this page keeps across a reload of the window (the last session of its folder, the mode, the model). */
 export const savedState = <T,>(): Partial<T> => (api.getState() as Partial<T> | undefined) ?? {}
