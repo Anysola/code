@@ -13,17 +13,35 @@ export type Mention = {
   label: string
 }
 
-/** The mention for an absolute path: relative to the folder when inside it, absolute otherwise. */
-export function mentionFor(folder: string | null, abs: string, isDir: boolean): Mention {
+/** A path the `@"path"` form cannot carry: a quote in it would end the mention early. The panel's `mentionOf` has the same limit. */
+export const unquotable = (path: string) => path.includes('"')
+
+/** A `..` segment: `/w/../etc` starts with `/w/` but is not in it. */
+export const hasDotDot = (path: string) => normalize(path).split("/").includes("..")
+
+/** A path VS Code handed over that is not a plain location: a backslash (not Windows), or UNC (`\\host`, `//host`) on Windows. */
+export function oddPath(decoded: string, windows: boolean): boolean {
+  if (windows) return decoded.startsWith("\\\\") || decoded.startsWith("//")
+  return decoded.includes("\\")
+}
+
+/**
+ * The mention for an absolute path: relative to the folder when inside it, absolute otherwise.
+ * `real` is the same path and folder with symlinks resolved (the host's `realpath`): the inside test and the secret
+ * test use it too, so a link inside the folder that points out counts as outside. The text shows what the user sees.
+ */
+export function mentionFor(folder: string | null, abs: string, isDir: boolean, real?: { path: string; folder: string | null }): Mention {
   const p = normalize(abs)
-  const within = !!folder && inside(folder, abs)
-  let shown = p
+  const rp = real?.path ?? abs
+  const rf = real ? real.folder : folder
+  const within = !!folder && !hasDotDot(abs) && inside(folder, abs) && (!real || (!!rf && inside(rf, rp)))
+  let shown = within ? p : normalize(rp)
   if (within && folder) {
     const f = normalize(folder)
     shown = p.length > f.length ? p.slice(f.length).replace(/^\/+/, "") : "."
   }
   const dir = isDir && !shown.endsWith("/") ? shown + "/" : shown
-  const risk = !within ? "outside" : isSensitive(abs) ? "secret" : null
+  const risk = !within ? "outside" : isSensitive(abs) || isSensitive(rp) ? "secret" : null
   return { text: mentionOf(dir), risk, label: p.split("/").pop() || p }
 }
 

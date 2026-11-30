@@ -76,7 +76,7 @@ export function Outcome({ chat }: { chat: Chat }) {
       )}
       {planned && (
         <div className="outcome">
-          <button className="primary" title="Switches to Edits and carries the plan out" onClick={() => void buildPlan()}>
+          <button className="primary" title="Leaves Plan and carries the plan out" onClick={() => void buildPlan()}>
             <Icon name="tools" /> Build this plan
           </button>
         </div>

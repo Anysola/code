@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { applyDraft, base64Of, formValue, mentionAt, mentionOf, ownCommand, recallStep, uriList } from "../src/logic.ts"
+import { applyDraft, base64Of, formValue, mentionAt, mentionOf, fileRefusal, Lru, ownCommand, ownWithImages, recallStep, untypedAfter, untypedSlash, uriList } from "../src/logic.ts"
 
 test("a mention goes in at the caret and never replaces the text", () => {
   const r = applyDraft("fix the bug here", 7, "mention", "@a.ts")
@@ -113,4 +113,46 @@ test("dropped data: base64 payload and uri-list lines", () => {
 
 test("a mention with its own trailing space gets one space after it", () => {
   assert.equal(applyDraft("", null, "mention", "@notes.txt ").text, "@notes.txt ")
+})
+
+test("only typing clears the origin; a mention leaves it", () => {
+  assert.equal(untypedAfter(false, "recall", true), true)
+  assert.equal(untypedAfter(false, "edit", true), true)
+  assert.equal(untypedAfter(true, "mention", true), true)
+  assert.equal(untypedAfter(false, "mention", true), false)
+  assert.equal(untypedAfter(true, "typed", true), false)
+  assert.equal(untypedAfter(false, "restore", false), false)
+})
+
+test("an untyped slash line does not run", () => {
+  assert.equal(untypedSlash(true, "  /undo"), true)
+  assert.equal(untypedSlash(true, "hello"), false)
+  assert.equal(untypedSlash(false, "/undo"), false)
+})
+
+test("an own command with images stays in the box, with the reason", () => {
+  assert.equal(ownWithImages("/btw why?"), "A side question can't take images.")
+  assert.equal(ownWithImages("/memory note"), "A memory note can't take images.")
+  assert.equal(ownWithImages("/undo"), "Remove the images to run /undo.")
+  assert.equal(ownWithImages("/retry"), "Remove the images to run /retry.")
+  assert.equal(ownWithImages("look at this"), null)
+  assert.equal(ownWithImages("/btwx"), null)
+})
+
+test("a file is refused by type and size before any read", () => {
+  const types = new Set(["image/png"])
+  assert.equal(fileRefusal({ type: "image/png", size: 10, name: "a.png" }, types, 100), null)
+  assert.match(fileRefusal({ type: "video/mp4", size: 10, name: "a.mp4" }, types, 100)!, /isn't a PNG/)
+  assert.equal(fileRefusal({ type: "image/png", size: 5 * 1024 * 1024 + 1, name: "big.png" }, types, 5 * 1024 * 1024), "big.png is over 5 MB.")
+})
+
+test("Lru keeps the most recently used", () => {
+  const c = new Lru<number>(2)
+  c.set("a", 1)
+  c.set("b", 2)
+  c.get("a")
+  c.set("c", 3)
+  assert.equal(c.get("b"), undefined)
+  assert.equal(c.get("a"), 1)
+  assert.equal(c.size, 2)
 })

@@ -4,6 +4,29 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.8.4 (2026-11-30)
+
+VS Code only: the desktop app is unchanged.
+
+- **VS Code: images:** paste one (`Ctrl+V`), drop an image file on the message box, or pick files with **+ ›
+  Attach image…**. They show as thumbnails you can remove, stay while the chat is hidden, come back to the box when
+  a message doesn't go, and show in the conversation (click to enlarge). The box says when the chosen model can't
+  read images.
+- **VS Code: files into the chat:** **Add to Chat** on files and folders in the Explorer and on editor tabs, or drag
+  them onto the chat with `Shift`. A file outside the folder or one that may hold secrets is asked about first.
+- **VS Code: your messages:** hover a message to copy it, edit it and send it again, or rewind to before it (the
+  files those turns changed are put back and its text returns to the box; **Redo** undoes the rewind). **Try again**
+  after a failed turn, **Copy reply** under each answer, **Build this plan** after a plan, and `↑`/`↓` in an empty
+  box bring back earlier messages.
+- **VS Code: queued messages:** **Send now** hands one to the running turn; after a stop or a failure the queue says
+  it wasn't sent and **Send all** runs it (before, it waited with no way to run it). **Remove** drops one.
+- **VS Code: the `/` menu** has `/undo`, `/redo`, `/retry`, `/new`, `/plan`, `/build`, `/btw <question>` (a side
+  question whose answer stays out of the conversation) and `/memory <note>` (adds a line to the folder's or your
+  personal `AGENTS.md`).
+- **VS Code: more of the session in view:** how full the context is (click at 80% or more to compact), the agent's
+  task list, background commands with **Stop**, why a turn stopped at a budget, and **Jump to latest** when you
+  scrolled up. The chat's menu and the Sessions view can rename, export and import sessions.
+
 ## 1.8.3 (2026-11-30)
 
 - **A project's config no longer reads your files or environment:** in a project's `anysola.json` (one a cloned

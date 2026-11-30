@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import type { Item } from "../../../desktop/src/bridge"
 import { Icon } from "./Icon"
+import { Lru } from "./logic"
 import { messageImages, OWN_COMMAND, OWN_COMMAND_SAID, resendMessage, rewind } from "./store"
 import { openFile, plural } from "./util"
 import { basename } from "./util"
@@ -34,7 +35,8 @@ export function CopyButton({ text, label, className = "" }: { text: string; labe
 // Sent images: read when the row scrolls into view, kept per message
 // ---------------------------------------------------------------------------
 
-const cache = new Map<string, string[]>()
+/** The 30 messages looked at last; older ones are read again when they scroll back. */
+const cache = new Lru<string[]>(30)
 
 function Thumbnails({ id, count, sessionId }: { id: string; count: number; sessionId: string | null }) {
   const key = `${sessionId}:${id}`

@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { realpath } from "node:fs/promises"
 import { homedir } from "node:os"
 import * as path from "node:path"
 
@@ -13,7 +14,7 @@ import { inside, isSensitive, samePath } from "./paths.ts"
 import { McpTree } from "./mcp.ts"
 import { refusal } from "./allow.ts"
 import { IMAGE_MAX_BYTES, IMAGE_MAX_COUNT, plainName, sniffImage, validDraft, type Attachment } from "./images.ts"
-import { joinMentions, mentionFor, mentionOf, type Mention } from "./mentions.ts"
+import { hasDotDot, joinMentions, mentionFor, mentionOf, oddPath, unquotable, type Mention } from "./mentions.ts"
 
 // The only webview is the chat panel (vscode/panel): the `anysola.chat` view in the secondary side bar, and the
 // same page in an editor tab. Everything else (settings, config, MCP servers, saved permissions, data) is VS Code's own UI.
@@ -43,7 +44,7 @@ const activatedAt = Date.now()
 let lastNative: Holder | null = null
 let diffs: DiffView
 /** The draft's images of each page (the view, each tab): a hidden page is destroyed and asks for them at its next hello. */
-const draftImages = new WeakMap<Holder, Attachment[]>()
+const draftImages = new Map<Holder, Attachment[]>()
 const gate = new RestartGate(60_000)
 let statusItem: vscode.StatusBarItem
 let sessionsView: vscode.TreeView<unknown>
@@ -199,7 +200,12 @@ async function checkAuth(): Promise<void> {
   try {
     const r = await h.invoke("auth_status", {})
     // A data fault (`fault` set) is not a sign-out: the account's data is unreadable, the user may still be signed in.
-    if (host === h) setContext("anysola.signedOut", isObject(r) && r.signedIn === false && !r.fault)
+    if (host === h) {
+      const signedOut = isObject(r) && r.signedIn === false && !r.fault
+      setContext("anysola.signedOut", signedOut)
+      // Signed out: what the last account's drafts held (images) must not come back for the next one.
+      if (signedOut) draftImages.clear()
+    }
   } catch {
     // The trees show their own errors; the sign-in state stays as it was.
   }
@@ -641,8 +647,13 @@ function sessionsChanged(removed?: string[] | "all"): void {
 }
 
 async function renameSession(arg: unknown): Promise<void> {
-  const row = sessionsTree.row(arg)
-  if (!row) return
+  let row = sessionsTree.row(arg)
+  if (!row) {
+    // A session made a moment ago is not in the rows yet: read them once more.
+    await sessionsTree.reload()
+    row = sessionsTree.row(arg)
+  }
+  if (!row) return void vscode.window.showWarningMessage("That session isn't in this folder's list.")
   const title = await vscode.window.showInputBox({ title: "Rename Session", value: row.title, prompt: "A new name for this session", validateInput: (v) => (v.trim() ? undefined : "A name is needed.") })
   if (title === undefined || !title.trim()) return
   try {
@@ -803,6 +814,7 @@ async function addSelection(): Promise<void> {
   const now = editor ? describe(editor) : lastEditor
   if (!now) return
   const sel = now.selection
+  if (unquotable(now.file)) return void vscode.window.showWarningMessage(`Not added, the name has a quote: ${path.basename(now.file)}.`)
   const mention = `${mentionOf(now.file)}${sel ? ` (lines ${sel.start}${sel.end > sel.start ? `-${sel.end}` : ""})` : ""} `
   await sendToChat({ t: "mention", text: mention })
 }
@@ -874,17 +886,29 @@ async function mentionsOf(uris: vscode.Uri[]): Promise<string | null> {
   const folderUri = vscode.workspace.workspaceFolders?.find((f) => f.uri.scheme === "file")?.uri
   const folder = workspaceFolder()
   const list: Mention[] = []
+  const skipped: string[] = []
+  let realFolder: string | null = null
+  if (folder) realFolder = await realpath(folder).catch(() => folder)
   for (const uri of uris) {
     // Only this window's own kind of location: a `vscode-remote:` or `untitled:` URI has no path the agent can read.
     if (uri.scheme !== (folderUri?.scheme ?? "file") || uri.authority !== (folderUri?.authority ?? "")) continue
+    if (oddPath(uri.path, process.platform === "win32") || (uri.scheme !== "file" && hasDotDot(uri.path))) continue
     let dir = false
     try {
       dir = ((await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory) !== 0
     } catch {
       continue
     }
-    list.push(mentionFor(folder, uri.fsPath, dir))
+    // Links and `..` resolved: a link in the folder that points out is outside.
+    const real = uri.scheme === "file" ? await realpath(uri.fsPath).catch(() => null) : uri.fsPath
+    if (real === null) continue
+    if (unquotable(uri.fsPath) || unquotable(real)) {
+      skipped.push(path.basename(uri.fsPath))
+      continue
+    }
+    list.push(mentionFor(folder, uri.fsPath, dir, { path: real, folder: realFolder }))
   }
+  if (skipped.length) void vscode.window.showWarningMessage(`Not added, the name has a quote: ${skipped.slice(0, 5).join(", ")}${skipped.length > 5 ? `, and ${skipped.length - 5} more` : ""}.`)
   // A file outside the folder or a key / credentials file is not mentioned silently.
   const risky = list.filter((m) => m.risk)
   let kept = list
@@ -1002,10 +1026,15 @@ class SessionsTree implements vscode.TreeDataProvider<Row>, vscode.Disposable {
   }
 
   refresh(): void {
+    void this.reload()
+  }
+
+  /** Reads the list again; resolves when the rows are updated (or the read failed: said in the view). */
+  reload(): Promise<void> {
     const folder = workspaceFolder()
-    if (!host || !folder) return
+    if (!host || !folder) return Promise.resolve()
     const same = (a: string) => samePath(a, folder)
-    host.invoke("sessions", {}).then(
+    return host.invoke("sessions", {}).then(
       (all) => {
         if (!Array.isArray(all)) return
         this.rows = all

@@ -94,3 +94,60 @@ export const base64Of = (url: string) => url.slice(url.indexOf(",") + 1)
 
 /** The URIs in a dropped `uri-list` (one per line, `#` lines are comments). */
 export const uriList = (raw: string) => raw.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))
+
+/** Why a `/` line not typed here doesn't run on Enter (same words as the desktop app). */
+export const RECALLED =
+  "This line wasn\u2019t typed here (it came back from before), so Enter doesn\u2019t run it. Select all and type it, or clear the box and type it, to run it."
+
+/**
+ * Whether the box's text was typed by the user. Typing makes it so; a recall, a rewind or a restored message makes it not
+ * (when it changed the text); a mention joins the text and leaves the origin as it was. Fail closed: only typing clears it.
+ */
+export function untypedAfter(prev: boolean, event: "typed" | DraftKind, changed: boolean): boolean {
+  if (event === "typed") return false
+  if (event === "mention") return prev
+  return changed ? true : prev
+}
+
+/** A `/` line that was not typed here never runs as a command (an own one or a folder one). */
+export const untypedSlash = (untyped: boolean, text: string) => untyped && text.trimStart().startsWith("/")
+
+/** The line to show when an own command is in the box with images attached (so it must not go on), else null. */
+export function ownWithImages(text: string): string | null {
+  const t = text.trim()
+  const side = /^\/(btw|memory)(?:\s|$)/.exec(t)
+  if (side) return side[1] === "btw" ? "A side question can't take images." : "A memory note can't take images."
+  const cmd = ownCommand(t)
+  return cmd ? `Remove the images to run /${cmd.name}.` : null
+}
+
+/** Why a file is not read as an image (by its type and size, before any read), else null. */
+export function fileRefusal(f: { type: string; size: number; name: string }, types: ReadonlySet<string>, max: number): string | null {
+  if (!types.has(f.type)) return `${f.name || "That file"} isn't a PNG, JPEG, GIF or WebP image.`
+  if (f.size > max) return `${f.name || "That image"} is over ${Math.round(max / 1024 / 1024)} MB.`
+  return null
+}
+
+/** A small least-recently-used map: reading or writing a key makes it the newest; past `max` the oldest goes. */
+export class Lru<V> {
+  private map = new Map<string, V>()
+  private max: number
+  constructor(max: number) {
+    this.max = max
+  }
+  get(key: string): V | undefined {
+    const v = this.map.get(key)
+    if (v === undefined) return undefined
+    this.map.delete(key)
+    this.map.set(key, v)
+    return v
+  }
+  set(key: string, value: V) {
+    this.map.delete(key)
+    this.map.set(key, value)
+    while (this.map.size > this.max) this.map.delete(this.map.keys().next().value as string)
+  }
+  get size() {
+    return this.map.size
+  }
+}

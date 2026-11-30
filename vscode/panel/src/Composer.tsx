@@ -8,6 +8,9 @@ import { droppedUris, invoke, pickImages } from "./host"
 import { Icon, Menu, MenuItem, Sep } from "./Icon"
 import {
   addImages,
+  IMAGE_COUNT,
+  IMAGE_MAX,
+  IMAGE_TYPES,
   addMemory,
   askAside,
   closeAside,
@@ -18,6 +21,7 @@ import {
   editorKey,
   interrupt,
   memoryFiles,
+  chooseBuild,
   pickMode,
   pickModel,
   send,
@@ -35,7 +39,7 @@ import {
   type DraftOp,
   type PickedMode,
 } from "./store"
-import { mentionAt, mentionOf, applyDraft, base64Of, ownCommand, recallStep, uriList, type OwnName } from "./logic"
+import { mentionAt, mentionOf, applyDraft, base64Of, fileRefusal, ownCommand, ownWithImages, RECALLED, recallStep, untypedAfter, untypedSlash, uriList, type OwnName } from "./logic"
 import { basename, dirname, until } from "./util"
 
 const MODES: { id: PickedMode; label: string; hint: string }[] = [
@@ -112,6 +116,13 @@ export function Composer() {
     setTextNow(t)
     rememberText(t)
   }
+  // Whether the text in the box was typed here: a recalled or restored line is not, until it is edited.
+  const untypedRef = useRef(false)
+  const [untyped, setUntypedState] = useState(false)
+  const setUntyped = (u: boolean) => {
+    untypedRef.current = u
+    setUntypedState(u)
+  }
   const [caret, setCaretState] = useState(0)
   // The caret is kept in a ref too, written synchronously: two ops queued together (a mention, then another) must not read a stale DOM selection.
   const caretRef = useRef(0)
@@ -145,6 +156,7 @@ export function Composer() {
     const r = applyDraft(textRef.current, touched.current ? caretRef.current : null, op.kind, op.text)
     if (r.unsent !== undefined) return setUnsent(r.unsent)
     if (r.text !== textRef.current) {
+      setUntyped(untypedAfter(untypedRef.current, op.kind, true))
       setText(r.text)
       putCaret(r.caret)
     }
@@ -177,7 +189,9 @@ export function Composer() {
   )
   // A recalled message is not typed: it never opens the `/` or `@` menu by itself.
   const recalled = recall !== null && text === history[recall]
-  const typed = recalled ? null : mentionAt(text, caret)
+  const at = recalled ? null : mentionAt(text, caret)
+  // Text not typed here never opens the `/` menu by itself.
+  const typed = at?.kind === "/" && untyped ? null : at
   useEffect(() => {
     if (typed?.kind !== "@" || Date.now() - loaded.current < 30_000) return
     loaded.current = Date.now()
@@ -235,6 +249,7 @@ export function Composer() {
       return
     }
     const insert = r.insert ?? ""
+    setUntyped(false)
     const next = text.slice(0, typed.start) + insert + text.slice(caret)
     setText(next)
     const at = typed.start + insert.length
@@ -252,6 +267,7 @@ export function Composer() {
     const pad = ch === "@" && at > 0 && !/\s$/.test(text.slice(0, at)) ? " " : ""
     if (ch === "/" && text.trim()) return el?.focus()
     const next = text.slice(0, at) + pad + ch + text.slice(at)
+    setUntyped(false)
     setText(next)
     setClosed(null)
     const pos = at + pad.length + 1
@@ -270,7 +286,7 @@ export function Composer() {
   function runOwn(name: OwnName): boolean {
     if (name === "new") void startNewSession()
     else if (name === "plan") void pickMode("plan")
-    else if (name === "build") void pickMode("edits")
+    else if (name === "build") void chooseBuild()
     else if (chat.sessionId === null) {
       setProblem(`/${name} works on a conversation: send a message first.`)
       return false
@@ -293,17 +309,31 @@ export function Composer() {
     return true
   }
 
-  /** Reads image files (a paste, a drop) into the draft; what is not an image is named by `addImages`. */
+  /** Reads image files (a paste, a drop) into the draft. A file is read only after its type and size are checked: a 1 GB drop is never read. */
   const addFiles = async (files: File[]) => {
-    const read = await Promise.all(files.map(readImage))
+    const refused: string[] = []
+    const take: File[] = []
+    const room = Math.max(0, IMAGE_COUNT - images.length)
+    for (const f of files) {
+      const why = fileRefusal(f, IMAGE_TYPES, IMAGE_MAX)
+      if (why) refused.push(why)
+      else if (take.length >= room) refused.push(`At most ${IMAGE_COUNT} images go with one message.`)
+      else take.push(f)
+    }
+    const read = await Promise.all(take.map(readImage))
     const ok = read.filter((a): a is Attachment => a !== null)
-    if (ok.length < read.length) setProblem("A file couldn't be read.")
+    if (ok.length < read.length) refused.push("A file couldn't be read.")
+    if (refused.length) setProblem([...new Set(refused)].join(" "))
     if (ok.length) addImages(ok)
   }
 
   const submit = () => {
     if (!canSend || waiting) return
-    const cmd = images.length === 0 ? ownCommand(text) : null
+    if (untypedSlash(untypedRef.current, text)) return setProblem(RECALLED)
+    // An own command takes no images: the text stays, nothing goes on to `send`.
+    const withImages = images.length > 0 ? ownWithImages(text) : null
+    if (withImages) return setProblem(withImages)
+    const cmd = ownCommand(text)
     if (cmd) {
       if (cmd.name === "btw") {
         if (!cmd.arg) return setProblem("Type your question after /btw.")
@@ -325,8 +355,10 @@ export function Composer() {
     }
     setProblem(null)
     setRecall(null)
-    void send(text, attach)
+    // Clear first, then send: `send` puts the text back (a `restore` op) when it did not take the message, and that must land on the emptied box.
     setText("")
+    setUntyped(false)
+    void send(text, attach)
   }
 
   const chooseMemory = (scope: MemoryScope) => {
@@ -453,6 +485,7 @@ export function Composer() {
             onClick={() => {
               // What was typed since stays: the unsent message goes in front of it.
               const r = applyDraft(textRef.current, caretRef.current, "edit", unsent)
+              setUntyped(untypedAfter(untypedRef.current, "edit", true))
               setText(r.text)
               putCaret(r.caret)
               setUnsent(null)
@@ -532,6 +565,7 @@ export function Composer() {
           aria-label="Message"
           onChange={(e) => {
             touched.current = true
+            setUntyped(untypedAfter(untypedRef.current, "typed", true))
             setText(e.target.value)
             setCaret(e.target.selectionStart)
             setClosed(null)

@@ -24,12 +24,21 @@ export function inside(folder: string, file: string): boolean {
   return b === a || b.startsWith(a.endsWith("/") ? a : a + "/")
 }
 
+/** A path inside a folder that holds credentials (`.ssh`, `.aws`, ...): everything under it counts. */
+export function inSecretDir(file: string): boolean {
+  const parts = normalize(file).toLowerCase().split("/")
+  const dirs = parts
+  if (dirs.some((d) => [".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure"].includes(d))) return true
+  return dirs.some((d, i) => d === ".config" && dirs[i + 1] === "gcloud")
+}
+
 /** Files that must not go to the model on their own: keys, tokens, credentials. */
 export function isSensitive(file: string): boolean {
   const parts = normalize(file).toLowerCase().split("/")
   const name = parts.pop() ?? ""
   const dir = parts.pop() ?? ""
   return (
+    inSecretDir(file) ||
     /^\.env(\.|rc$|$)/.test(name) ||
     /\.(pem|key|p12|pfx|jks|keystore)$/.test(name) ||
     /^id_(rsa|ed25519|ecdsa|dsa)/.test(name) ||

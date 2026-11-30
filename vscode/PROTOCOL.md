@@ -127,9 +127,9 @@ commands are refused):
   the good ones are still returned. A cancelled dialog is `ok: []`,
   `{t:"draftImages", images}` (one way): the draft's images, kept in memory per page (the view and each tab apart) while it is
   hidden; at most 10, each `data` up to 7.5 MB, `mime` one of the four types, anything else is dropped; an empty list clears it;
-  gone when the page is closed,
+  gone when the page is closed or when `auth_status` says signed out (all kept lists are dropped),
   `{t:"droppedUris", id, uris: string[]}` answered with `{t:"result", id, ok: string | null}`: files or folders dragged from
-  the Explorer or editor tabs (`text/uri-list`, at most 50, parsed strictly, only this window's scheme and authority). The
+  the Explorer or editor tabs (`text/uri-list`, at most 50, parsed strictly, only this window's scheme and authority; paths are resolved with `realpath`, so a link or `..` that leaves the folder counts as outside; `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.azure`, `.config/gcloud` count as secret; a backslash path (or UNC on Windows) is ignored; a path with a `"` is not added, with a warning). The
   answer is the mention text (`@src/a.ts @src/lib/`, paths relative to the folder, `@"a b"` with spaces, folders end in `/`),
   or null. Files outside the folder and key or credentials files are not added silently: a VS Code modal lists them and asks;
   "no" leaves them out,
