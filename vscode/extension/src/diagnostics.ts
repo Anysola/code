@@ -38,7 +38,7 @@ export type Timing = {
   matchMs: number
   /** The longest wait for a diagnostics update after the text matched (a bucket with no history waits this long). */
   updateMs: number
-  /** A learned wait is `2 x the slowest recent update + slack`, kept between `minWindowMs` and `updateMs`. */
+  /** A learned wait is `2 x the upper median of the recent times-to-quiet + slack`, kept between `minWindowMs` and `updateMs`. */
   minWindowMs: number
   slackMs: number
   /** A bucket that never saw an update and missed this many times in a row is not waited for... */
@@ -62,6 +62,9 @@ export const MAX_SOURCE = 100
 
 const unknown: DiagnosticsAnswer = { ok: null }
 
+/** The upper median: one outlier among the last 8 cannot pin the wait at its cap, a consistently slow provider still raises it. */
+const upperMedian = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!
+
 type Bucket = { latencies: number[]; misses: number; skipped: number }
 
 /**
@@ -71,14 +74,21 @@ type Bucket = { latencies: number[]; misses: number; skipped: number }
  */
 export class Learned {
   #buckets = new Map<string, Bucket>()
-  #watching = new Map<string, () => void>()
-  /** One passive listener per document: a newer request for it replaces (and ends) the older one. */
-  watch(file: string, end: () => void): void {
-    this.#watching.get(file)?.()
+  #watching = new Map<string, (since: number) => void>()
+  /**
+   * One passive listener per document: a newer request for it (which began at `since`) replaces the older one, which is
+   * told `since` so it can still record what it saw before that.
+   */
+  watch(file: string, since: number, end: (since: number) => void): void {
+    this.#watching.get(file)?.(since)
     this.#watching.set(file, end)
   }
-  unwatch(file: string, end: () => void): void {
+  unwatch(file: string, end: (since: number) => void): void {
     if (this.#watching.get(file) === end) this.#watching.delete(file)
+  }
+  /** The latencies a bucket keeps (the last 8), for tests. */
+  observed(key: string): number[] {
+    return [...this.#bucket(key).latencies]
   }
   #bucket(key: string): Bucket {
     let b = this.#buckets.get(key)
@@ -92,7 +102,7 @@ export class Learned {
       if (b.misses >= t.skipAfter && ++b.skipped % t.retryEvery !== 0) return 0
       return t.updateMs
     }
-    return Math.min(t.updateMs, Math.max(t.minWindowMs, 2 * Math.max(...b.latencies) + t.slackMs))
+    return Math.min(t.updateMs, Math.max(t.minWindowMs, 2 * upperMedian(b.latencies) + t.slackMs))
   }
   /** The updates went quiet `latency` ms after the match (the LAST update of the wait, not the first). */
   hit(key: string, latency: number): void {
@@ -257,36 +267,49 @@ export async function answerDiagnostics(raw: unknown, f: Facade, timing: Timing 
     const window = memory.wait(key, timing)
     if (window <= 0) return unknown
     // Late learning: keep listening (without delaying the answer) until `updateMs` from the match, so a provider slower
-    // than this wait still teaches the bucket; one passive listener per document.
-    let latest = 0
+    // than this wait still teaches the bucket; one passive listener per document. It counts only updates that belong to
+    // this write: it stops as soon as the document no longer holds the written text (a newer edit, the user typing); the
+    // learned wait takes the upper median, so an occasional unrelated late update cannot pin it at the cap.
+    const seen: number[] = []
+    let stopped = false
     const passiveSub = f.onDiagnostics((paths) => {
-      if (paths.some((p) => samePath(p, own))) latest = Date.now()
+      if (stopped || !paths.some((p) => samePath(p, own))) return
+      const now = Date.now()
+      if (document.isDirty || document.isClosed || !matches(document, args)) {
+        stopped = true
+        return
+      }
+      seen.push(now)
     })
     let finished = false
+    const stop = () => {
+      finished = true
+      clearTimeout(timer)
+      try {
+        passiveSub.dispose()
+      } catch {
+        // nothing to do
+      }
+    }
+    const record = (before: number) => {
+      const times = seen.filter((t) => t < before)
+      if (times.length > 0) memory.hit(key, Math.max(...times) - matchedAt)
+    }
     const finish = () => {
       if (finished) return
-      finished = true
-      clearTimeout(timer)
-      try {
-        passiveSub.dispose()
-      } catch {
-        // nothing to do
-      }
-      memory.unwatch(realFile, dropPassive)
-      if (latest > 0) memory.hit(key, latest - matchedAt)
+      stop()
+      memory.unwatch(realFile, replaced)
+      record(Infinity)
     }
-    const dropPassive = () => {
-      finished = true
-      clearTimeout(timer)
-      try {
-        passiveSub.dispose()
-      } catch {
-        // nothing to do
-      }
+    // A newer request for this document: what was seen before it began still teaches the bucket.
+    const replaced = (since: number) => {
+      if (finished) return
+      stop()
+      record(since)
     }
     const timer = setTimeout(finish, Math.max(0, matchedAt + timing.updateMs - Date.now()))
     timer.unref?.()
-    memory.watch(realFile, dropPassive)
+    memory.watch(realFile, start, replaced)
     let end = matchedAt + window
     let counted = 0
     let extensions = 0

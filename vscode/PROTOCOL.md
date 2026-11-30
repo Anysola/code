@@ -112,7 +112,7 @@
     the document must not be dirty and its text must match `length` and `sha256` within 1.5 s (VS Code reloads a clean
     document after the file event), and a diagnostics update for it must arrive AFTER the match. The extension subscribes
     before it checks, and collects updates until its learned wait for this kind of file (language, in a tab or not) has passed
-    since the match (twice the slowest of the last 8 times-to-quiet, i.e. the last update seen, plus 300 ms, 0.8 to 2.5 s; 2.5 s
+    since the match (twice the upper median of the last 8 times-to-quiet, i.e. the last update seen, plus 300 ms, 0.8 to 2.5 s; 2.5 s
     with no history), extended by 300 ms per new update (at most 5 times), so a fast provider's empty list never decides
     before a slower provider's. A kind that never produced an update and missed twice in a row is answered `null` at once,
     except on every 10th request, which waits for real. Only then it reads `languages.getDiagnostics(doc.uri)`, keeps Error and
@@ -120,8 +120,10 @@
     no Errors or Warnings after the wait is `null`, never an empty list.** A slow provider's error can land after the wait, so
     "none yet" is not "clean", and `null` keeps the language-server fallback running (for the model the two look the same:
     no block). After answering, the extension keeps listening for that document's updates until 2.5 s from the match (one
-    passive listener per document; a newer request replaces it; it never delays an answer) and records the time to the last
-    update, so the learned wait grows when a slower provider exists and the next edit's wait covers it. The whole request is capped at 3.5 s. A miss, a
+    passive listener per document; it never delays an answer) and records the time to the last update of this write, so the learned wait grows when a slower provider exists and the next edit's wait covers it. It stops counting once the document no longer holds the written text (a newer edit, the user typing), and the learned wait
+    uses the upper median of the last 8 times, so an occasional unrelated late update cannot pin it at the cap while a
+    consistently slow provider still raises it; a newer request for the same document replaces it, and what it saw before that request began is still
+    recorded. The whole request is capped at 3.5 s. A miss, a
     timeout or a skip only ever gives `null`. Limit: VS Code's diagnostics carry no document version, so a slow provider's
     update for an EARLIER edit can still count as the update for this one.
   - `exit` `{code}` -> no answer needed; sent to EVERY client; the host runs its exit path and exits (from

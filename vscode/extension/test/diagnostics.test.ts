@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { answerDiagnostics, Learned, locate, parseArgs, plain, toItems, type Doc, type Facade, type Raw, type Timing } from "../src/diagnostics.ts"
+import { answerDiagnostics, Learned, locate, TIMING, parseArgs, plain, toItems, type Doc, type Facade, type Raw, type Timing } from "../src/diagnostics.ts"
 
 const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex")
 const args = (path: string, text: string) => ({ path, sha256: sha(text), length: text.length })
@@ -235,15 +235,15 @@ test("a fast provider's empty list, then a slow error: unknown the first time, t
   const first = ask(e, "one", m)
   await sleep(10)
   e.publish([]) // the fast one
-  await sleep(90)
-  e.publish([err(6)]) // the slow one, after the wait
+  await sleep(60)
+  e.publish([err(6)]) // the slow one, after the wait (still the same burst of updates)
   assert.deepEqual(await first, { ok: null }, "never a false clean, and never a late guess")
   await sleep(200) // the passive listener runs to updateMs from the match, then teaches the bucket
-  assert.ok(m.wait("typescript|false", FAST) >= 200, `window ${m.wait("typescript|false", FAST)}`)
+  assert.ok(m.wait("typescript|false", FAST) >= 120, `window ${m.wait("typescript|false", FAST)}`)
   const second = ask(e, "one", m)
   await sleep(10)
   e.publish([])
-  await sleep(90)
+  await sleep(60)
   e.publish([err(6)])
   assert.deepEqual(await second, { ok: { diagnostics: [{ line: 7, col: 5, severity: "error", message: "bad", source: "ts" }] } })
 })
@@ -402,7 +402,7 @@ test("regression: a file named with a backslash never reaches a link's target (L
   }
 })
 
-test("a bucket's wait is learned: twice the slowest of the last 8, plus slack, between the floor and the cap", () => {
+test("a bucket's wait is learned: twice the upper median of the last 8, plus slack, between the floor and the cap", () => {
   const m = new Learned()
   assert.equal(m.wait("ts|false", FAST), 250, "no history: the full wait")
   m.hit("ts|false", 10)
@@ -410,7 +410,10 @@ test("a bucket's wait is learned: twice the slowest of the last 8, plus slack, b
   m.hit("ts|false", 60)
   assert.equal(m.wait("ts|false", FAST), 140)
   m.hit("ts|false", 900)
-  assert.equal(m.wait("ts|false", FAST), 250, "cap")
+  assert.equal(m.wait("ts|false", FAST), 140, "one slow outlier among three does not decide: the upper median")
+  m.hit("ts|false", 900)
+  m.hit("ts|false", 900)
+  assert.equal(m.wait("ts|false", FAST), 250, "a consistently slow provider raises it to the cap")
   for (let i = 0; i < 8; i++) m.hit("ts|false", 10)
   assert.equal(m.wait("ts|false", FAST), 40, "only the last 8 count")
 })
@@ -474,4 +477,67 @@ test("an update teaches the bucket its latency, keyed by the document's language
   await sleep(250) // the passive listener ends at updateMs from the match
   assert.ok(m.wait("typescript|true", FAST) < 250)
   assert.equal(m.wait("typescript|false", FAST), 250)
+})
+
+test("a burst of edits to one file: every request but the last still teaches the bucket", async () => {
+  const m = new Learned()
+  m.hit("typescript|false", 10) // a short window, so each answer comes quickly
+  const e = editor({ text: "one" })
+  for (let i = 0; i < 3; i++) {
+    const answer = ask(e, "one", m)
+    await sleep(25)
+    e.publish([err(i)])
+    await answer
+  }
+  // The third request's listener is still running; the first two were replaced and recorded what they saw.
+  assert.equal(m.observed("typescript|false").length, 3, JSON.stringify(m.observed("typescript|false")))
+  await sleep(300)
+  assert.equal(m.observed("typescript|false").length, 4, "and the third on its own end")
+})
+
+test("a slow second provider after a fast one is learned, and the next edit returns both", async () => {
+  const m = new Learned()
+  m.hit("typescript|false", 10) // window 40
+  const e = editor({ text: "one" })
+  const warn: Raw = { severity: 1, line: 0, character: 0, message: "lint", source: "eslint" }
+  const first = ask(e, "one", m)
+  await sleep(10)
+  e.publish([warn]) // ESLint, fast
+  await sleep(170)
+  e.publish([warn, err(3)]) // TypeScript, after the wait: much later than the quiet gap rule would allow
+  const got = await first
+  assert.ok(got.ok === null || (got.ok.diagnostics.length === 1 && got.ok.diagnostics[0]!.source === "eslint"), JSON.stringify(got))
+  await sleep(120)
+  assert.ok(Math.max(...m.observed("typescript|false")) >= 150, JSON.stringify(m.observed("typescript|false")))
+  const second = ask(e, "one", m)
+  await sleep(10)
+  e.publish([warn])
+  await sleep(170)
+  e.publish([warn, err(3)])
+  const both = await second
+  assert.ok(both.ok !== null && both.ok.diagnostics.length === 2, JSON.stringify(both))
+})
+
+test("one unrelated late update among seven normal ones leaves the window near 3x the normal time", () => {
+  const m = new Learned()
+  for (let i = 0; i < 7; i++) m.hit("k", 300)
+  m.hit("k", 2400)
+  assert.equal(m.wait("k", TIMING), 900)
+})
+
+test("an update after the text changed is not recorded", async () => {
+  const m = new Learned()
+  m.hit("typescript|false", 10)
+  const e = editor({ text: "one" })
+  const answer = ask(e, "one", m)
+  await sleep(15)
+  e.publish([err()])
+  await answer
+  e.setText("a newer edit") // the agent's next write, or the user typing
+  await sleep(20)
+  e.publish([err()])
+  await sleep(250)
+  const seen = m.observed("typescript|false")
+  assert.equal(seen.length, 2)
+  assert.ok(seen[1]! < 60, `recorded ${seen[1]} ms`)
 })

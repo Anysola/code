@@ -4,6 +4,13 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.8.6
+
+VS Code only: the desktop app is not updated to this version.
+
+- **VS Code: Problems after edits:** the wait for the Problems VS Code shows after an edit learns faster and is no longer
+  stretched by a single slow update.
+
 ## 1.8.5
 
 VS Code only: the desktop app is not updated to this version.
