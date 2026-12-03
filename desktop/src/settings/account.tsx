@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import type { Account, CodePack, Usage, Window as AccountWindow } from "../bridge"
 import { capitalize } from "../composer"
 import { currentBridge, loadAccount, requireSignIn, setAccount, signOut, useStore } from "../store"
-import { GIFT_URL, leftLine, limitsView, modelNames, NEEDS_PACK, packLow, packPercent, PLANS_URL } from "../tokens"
+import { GIFT_URL, leftLine, limitsView, modelNames, NEEDS_PACK, packLow, packPercent, PLANS_URL, savedResets } from "../tokens"
 import { ago, btn, cn, resetsIn } from "../ui"
 import { Confirm, day, Group, LinkRow, Loaded, message, Row, Section, Segmented, useLoad, Value } from "./controls"
 
@@ -271,27 +271,26 @@ function Promotion({ event }: { event: NonNullable<Live["event"]> }) {
 }
 
 function Bank({ account }: { account: Live }) {
-  // Ones that never expire go last, as the gateway spends them last.
-  const at = (r: (typeof account.bank)[number]) => (r.expiresAt ? Date.parse(r.expiresAt) : Infinity)
-  const bank = [...account.bank].sort((a, b) => at(a) - at(b))
-  const soonest = bank[0]
+  // Every one held, soonest to expire first; "Use" spends the one the server offers first, and
+  // when that one would change nothing now, the server's reason shows instead.
+  const { held, next, waiting } = savedResets(account)
   return (
-    <Group label="Saved resets" aside={bank.length > 0 ? `${bank.length} saved` : undefined}>
-      {bank.length === 0 && <Row label="No saved resets" hint="Using one clears your limit at once" />}
-      {bank.map((r) => (
+    <Group label="Saved resets" aside={held.length > 0 ? `${held.length} saved` : undefined}>
+      {held.length === 0 && <Row label="No saved resets" hint="Using one clears your limit at once" />}
+      {held.map((r) => (
         <Row
           key={r.id}
           label={r.scope === "both" ? "Resets 5-hour and weekly limits" : "Resets the 5-hour limit"}
           hint={r.expiresAt ? `Expires ${day(Date.parse(r.expiresAt))}` : "Doesn’t expire"}
         />
       ))}
-      {soonest && (
+      {next && (
         <Row label="Use a reset" hint="Takes the one that expires first">
           <Confirm
             label="Use a reset"
             variant="secondary"
             danger={false}
-            question={soonest.scope === "both" ? "Reset your 5-hour and weekly limits now?" : "Reset your 5-hour limit now?"}
+            question={next.scope === "both" ? "Reset your 5-hour and weekly limits now?" : "Reset your 5-hour limit now?"}
             action="Use it"
             run={async () => {
               try {
@@ -303,6 +302,7 @@ function Bank({ account }: { account: Live }) {
           />
         </Row>
       )}
+      {!next && waiting && <Row label="Kept for later" hint={waiting} />}
     </Group>
   )
 }

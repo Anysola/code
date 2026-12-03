@@ -269,7 +269,8 @@ export type Info = {
 export type Window = { percent: number; resetsAt: string | null }
 
 /** A banked reset: starts the 5-hour window over, or both windows; `expiresAt` null never expires. */
-export type BankedReset = { id: string; expiresAt: string | null; scope: "five_hour" | "both" }
+/** A saved reset; `keptBecause` is the server's reason it waits (spending it now would change nothing). */
+export type BankedReset = { id: string; expiresAt: string | null; scope: "five_hour" | "both"; keptBecause?: string }
 
 /**
  * An active Code pack: a fixed number of tokens on `models` (ids) until `expiresAt`, outside the
@@ -287,7 +288,10 @@ export type Account =
       weekly: Window | null
       /** The window that refuses requests now, if one is full. */
       blockedBy: "five_hour" | "weekly" | null
+      /** Offered now: a redeem spends the first. */
       bank: BankedReset[]
+      /** Every saved reset held, soonest to expire first. */
+      held: BankedReset[]
       /** Active Code packs, soonest to expire first; empty from a server without packs. */
       packs: CodePack[]
       requestsToday: number | null

@@ -449,6 +449,10 @@ function accountFor(state: string, bank: number): Account {
   // the app shows its packs only.
   const free = state === "free" || state === "free-pack"
   const packs = packsFor(state)
+  const resets = [
+    { id: "rst_1", expiresAt: iso(now + 9 * 86_400_000), scope: "five_hour" as const },
+    { id: "rst_2", expiresAt: iso(now + 23 * 86_400_000), scope: "both" as const },
+  ].slice(free ? 2 : 2 - bank)
   return {
     expired: false,
     plan: free ? "free" : "pro",
@@ -458,10 +462,8 @@ function accountFor(state: string, bank: number): Account {
     weekly: { percent: limited ? 61 : 12, resetsAt: iso(now + 4 * 86_400_000) },
     // A pack holder is never shut out: the gateway reports no blocking window.
     blockedBy: limited && state !== "pack" && !free ? "five_hour" : null,
-    bank: [
-      { id: "rst_1", expiresAt: iso(now + 9 * 86_400_000), scope: "five_hour" as const },
-      { id: "rst_2", expiresAt: iso(now + 23 * 86_400_000), scope: "both" as const },
-    ].slice(free ? 2 : 2 - bank),
+    bank: resets,
+    held: resets,
     requestsToday: 143,
     event:
       state === "event"

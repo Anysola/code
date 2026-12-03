@@ -1,6 +1,6 @@
 /** Token counts and Code packs as the window words them. Pure: no store, no DOM. */
 
-import type { CodePack, ModelOption } from "./bridge"
+import type { BankedReset, CodePack, ModelOption } from "./bridge"
 
 /**
  * "500M", "1.5B", "750K": a token count in a few characters. The same rule as the Account web
@@ -88,3 +88,15 @@ export function limitsView(account: { plan: string | null; packs: CodePack[] }):
 export const NEEDS_PACK = "Anysola Code runs on a Pro plan or a Code pack."
 export const PLANS_URL = "https://www.anysola.com/pricing"
 export const GIFT_URL = "https://www.anysola.com/gift"
+
+/**
+ * What the saved-resets row shows: every reset held, and either the one "Use" spends (the server's
+ * first offered) or why it waits. `held` is `bank` from a server older than it.
+ */
+export function savedResets(account: { bank: BankedReset[]; held: BankedReset[] }) {
+  const at = (r: BankedReset) => (r.expiresAt ? Date.parse(r.expiresAt) : Infinity)
+  const held = [...account.held].sort((a, b) => at(a) - at(b))
+  const next = account.bank[0]
+  const waiting = next ? held.find((r) => r.id === next.id)?.keptBecause : held[0]?.keptBecause
+  return { held, next: next && !waiting ? next : undefined, waiting }
+}

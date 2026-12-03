@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use anysola_core::gateway::account::Method;
-use anysola_core::gateway::limits::{Limits, Pack};
+use anysola_core::gateway::limits::{Banked, Limits, Pack};
 
 use anysola_core::gateway::{Gateway, Token, env_token};
 use serde_json::{Value, json};
@@ -120,20 +120,26 @@ async fn call(app: &App, method: Method, route: &str) -> Result<Value, String> {
 pub(crate) fn account_json(body: &Value) -> Value {
     let limits = body.get("limits").filter(|l| l.is_object());
     let now = anysola_core::time::now_ms();
-    let bank: Vec<Value> = limits
-        .and_then(Limits::from_wire)
-        .map(|l| {
-            l.bank_at(now)
-                .into_iter()
-                .map(|b| {
-                    json!({
-                        "id": b.id,
-                        "expiresAt": b.expires_at.map(anysola_core::time::iso),
-                        "scope": if b.both { "both" } else { "five_hour" },
-                    })
-                })
-                .collect()
-        })
+    let parsed = limits.and_then(Limits::from_wire);
+    let row = |b: &Banked| {
+        let mut v = json!({
+            "id": b.id,
+            "expiresAt": b.expires_at.map(anysola_core::time::iso),
+            "scope": if b.both { "both" } else { "five_hour" },
+        });
+        if let Some(why) = &b.kept_because {
+            v["keptBecause"] = json!(why);
+        }
+        v
+    };
+    // `bank`: what the server offers now (a redeem spends the first); `held`: every one held.
+    let bank: Vec<Value> = parsed
+        .as_ref()
+        .map(|l| l.bank_at(now).into_iter().map(row).collect())
+        .unwrap_or_default();
+    let held: Vec<Value> = parsed
+        .as_ref()
+        .map(|l| l.held_at(now).into_iter().map(row).collect())
         .unwrap_or_default();
     // Active Code packs: with the limits, or beside them. An old server sends none.
     let now_packs = Pack::list_from_wire(
@@ -177,6 +183,7 @@ pub(crate) fn account_json(body: &Value) -> Value {
         "weekly": limits.and_then(|l| l.get("weekly")),
         "blockedBy": blocked,
         "bank": bank,
+        "held": held,
         "packs": packs,
         "requestsToday": body.pointer("/usageToday/requests").and_then(Value::as_f64).map(|n| n as u64),
         "event": event,
@@ -389,6 +396,25 @@ mod tests {
             json!({"mode": "unlimited", "label": "Launch week", "until": null})
         );
         assert_eq!(account["packs"], json!([]), "an old server sends no packs");
+        assert_eq!(
+            account["held"], account["bank"],
+            "an old server sends no held list"
+        );
+        let held = account_json(&json!({
+            "plan": "pro", "access": "paid",
+            "limits": {"plan": "pro", "allowed": false, "blockedBy": "weekly",
+                       "fiveHour": {"percent": 40, "resetsAt": null},
+                       "weekly": {"percent": 100, "resetsAt": null},
+                       "bank": [],
+                       "held": [{"id": "b1", "expiresAt": "2099-02-01T00:00:00Z", "scope": "five_hour",
+                                 "keptBecause": "Your weekly limit is full."}]},
+        }));
+        assert_eq!(held["bank"], json!([]));
+        assert_eq!(
+            held["held"],
+            json!([{"id": "b1", "expiresAt": "2099-02-01T00:00:00.000Z", "scope": "five_hour",
+                    "keptBecause": "Your weekly limit is full."}])
+        );
         let plain = account_json(&json!({"plan": "free", "access": null, "event": null}));
         assert_eq!(plain["included"], false);
         assert_eq!(plain["packs"], json!([]));

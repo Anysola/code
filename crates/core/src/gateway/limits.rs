@@ -42,6 +42,8 @@ pub struct Banked {
     pub id: String,
     pub expires_at: Option<u64>,
     pub both: bool,
+    /// The server's reason this one waits: spending it now would change nothing.
+    pub kept_because: Option<String>,
 }
 
 /// A Code pack: a fixed number of tokens on named models until `expires_at`, outside the windows.
@@ -52,6 +54,33 @@ pub struct Pack {
     pub tokens: u64,
     pub used_tokens: u64,
     pub expires_at: Option<u64>,
+}
+
+impl Banked {
+    /// A wire list (`bank` or `held`), soonest to expire first; `None` when it isn't a list.
+    fn list_from_wire(value: Option<&Value>) -> Option<Vec<Banked>> {
+        let mut list: Vec<Banked> = value?
+            .as_array()?
+            .iter()
+            .filter_map(|item| {
+                Some(Banked {
+                    id: item.get("id")?.as_str()?.to_string(),
+                    expires_at: item
+                        .get("expiresAt")
+                        .and_then(Value::as_str)
+                        .and_then(parse_time),
+                    both: item.get("scope").and_then(Value::as_str) == Some("both"),
+                    kept_because: item
+                        .get("keptBecause")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                })
+            })
+            .collect();
+        list.sort_by_key(|b| b.expires_at.unwrap_or(u64::MAX));
+        Some(list)
+    }
 }
 
 impl Pack {
@@ -134,8 +163,11 @@ pub struct Limits {
     pub blocked_by: Option<WindowId>,
     pub five_hour: Window,
     pub weekly: Window,
-    /// Soonest to expire first.
+    /// Offered now, soonest to expire first; an unnamed redeem spends the first.
     pub bank: Vec<Banked>,
+    /// Every banked reset held, soonest to expire first, each one that waits marked
+    /// (`kept_because`); `None` from a server older than it.
+    pub held: Option<Vec<Banked>>,
     /// Active Code packs, soonest to expire first (none from a server that has no packs).
     pub packs: Vec<Pack>,
 }
@@ -193,26 +225,8 @@ impl Limits {
         {
             return None;
         }
-        let mut bank: Vec<Banked> = value
-            .get("bank")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| {
-                        Some(Banked {
-                            id: item.get("id")?.as_str()?.to_string(),
-                            expires_at: item
-                                .get("expiresAt")
-                                .and_then(Value::as_str)
-                                .and_then(parse_time),
-                            both: item.get("scope").and_then(Value::as_str) == Some("both"),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        bank.sort_by_key(|b| b.expires_at.unwrap_or(u64::MAX));
+        let bank = Banked::list_from_wire(value.get("bank")).unwrap_or_default();
+        let held = Banked::list_from_wire(value.get("held"));
         let blocked_by = value
             .get("blockedBy")
             .and_then(Value::as_str)
@@ -230,6 +244,7 @@ impl Limits {
             five_hour: Window::from_wire(value.get("fiveHour")),
             weekly: Window::from_wire(value.get("weekly")),
             bank,
+            held,
             packs: Pack::list_from_wire(value.get("packs")),
         })
     }
@@ -264,6 +279,16 @@ impl Limits {
     /// The bank entries still valid at `now`.
     pub fn bank_at(&self, now: u64) -> Vec<&Banked> {
         self.bank
+            .iter()
+            .filter(|b| b.expires_at.is_none_or(|at| at > now))
+            .collect()
+    }
+
+    /// Every banked reset held and still valid at `now` (`bank` from an older server).
+    pub fn held_at(&self, now: u64) -> Vec<&Banked> {
+        self.held
+            .as_ref()
+            .unwrap_or(&self.bank)
             .iter()
             .filter(|b| b.expires_at.is_none_or(|at| at > now))
             .collect()

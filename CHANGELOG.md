@@ -4,6 +4,12 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.8.7
+
+- **Saved resets:** Settings lists and counts every saved reset you hold. When the one **Use a reset** would spend
+  would change nothing now (nothing to clear yet, or a 5-hour reset while your weekly limit is full), the reason
+  shows in place of the button and the reset is kept.
+
 ## 1.8.6
 
 VS Code only: the desktop app is not updated to this version.

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 
 import type { Account as AccountData, CodePack, Device, Window as AccountWindow } from "../../../desktop/src/bridge"
-import { GIFT_URL, leftLine, limitsView, modelNames, NEEDS_PACK, packLow, packPercent, PLANS_URL } from "../../../desktop/src/tokens"
+import { GIFT_URL, leftLine, limitsView, modelNames, NEEDS_PACK, packLow, packPercent, PLANS_URL, savedResets } from "../../../desktop/src/tokens"
 import { confirm, invoke, openUrl } from "./host"
 import { NoticeBar } from "./Banner"
 import { Icon } from "./Icon"
@@ -82,9 +82,8 @@ function Packs({ packs, free }: { packs: CodePack[]; free: boolean }) {
 
 function Resets({ account }: { account: Live }) {
   const [error, setError] = useState<string | null>(null)
-  const at = (r: Live["bank"][number]) => (r.expiresAt ? Date.parse(r.expiresAt) : Infinity)
-  const bank = [...account.bank].sort((a, b) => at(a) - at(b))
-  const soonest = bank[0]
+  // Every one held; "Use" spends the one the server offers first, or its reason shows instead.
+  const { held: bank, next: soonest, waiting } = savedResets(account)
   const redeem = async () => {
     if (!soonest) return
     setError(null)
@@ -109,6 +108,7 @@ function Resets({ account }: { account: Live }) {
           <button className="secondary" onClick={() => void redeem()}>Use a reset</button>
         </div>
       )}
+      {!soonest && waiting && <Row label="Kept for later" hint={waiting} />}
       {error && <div className="line problem"><Icon name="warning" /><span className="selectable">{error}</span></div>}
     </Group>
   )
