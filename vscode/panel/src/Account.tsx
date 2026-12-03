@@ -88,8 +88,8 @@ function Resets({ account }: { account: Live }) {
     if (!soonest) return
     setError(null)
     const both = soonest.scope === "both"
-    // The one that expires first is spent: said before it is.
-    const ok = await confirm(both ? "Reset your 5-hour and weekly limits now?" : "Reset your 5-hour limit now?", "Use Reset", "Takes the saved reset that expires first. This cannot be undone.")
+    // The one the server offers first is spent: said, with its date, before it is.
+    const ok = await confirm(both ? "Reset your 5-hour and weekly limits now?" : "Reset your 5-hour limit now?", "Use Reset", `${soonest.expiresAt ? `Uses the saved reset that expires ${day(Date.parse(soonest.expiresAt))}` : "Uses the saved reset that doesn't expire"}. This cannot be undone.`)
     if (!ok) return
     try {
       setAccount(await invoke<AccountData>("limits_redeem"))
@@ -101,7 +101,7 @@ function Resets({ account }: { account: Live }) {
     <Group title="Saved resets">
       {bank.length === 0 && <Row label="No saved resets" hint="Using one clears your limit at once" />}
       {bank.map((r) => (
-        <Row key={r.id} label={r.scope === "both" ? "Resets 5-hour and weekly limits" : "Resets the 5-hour limit"} hint={r.expiresAt ? `Expires ${day(Date.parse(r.expiresAt))}` : "Doesn't expire"} />
+        <Row key={r.id} label={r.scope === "both" ? "Resets 5-hour and weekly limits" : "Resets the 5-hour limit"} hint={(r.expiresAt ? `Expires ${day(Date.parse(r.expiresAt))}` : "Doesn't expire") + (r.keptBecause ? " · Kept for later" : "")} />
       ))}
       {soonest && (
         <div className="buttons">

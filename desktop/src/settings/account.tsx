@@ -281,11 +281,11 @@ function Bank({ account }: { account: Live }) {
         <Row
           key={r.id}
           label={r.scope === "both" ? "Resets 5-hour and weekly limits" : "Resets the 5-hour limit"}
-          hint={r.expiresAt ? `Expires ${day(Date.parse(r.expiresAt))}` : "Doesn’t expire"}
+          hint={(r.expiresAt ? `Expires ${day(Date.parse(r.expiresAt))}` : "Doesn’t expire") + (r.keptBecause ? " · Kept for later" : "")}
         />
       ))}
       {next && (
-        <Row label="Use a reset" hint="Takes the one that expires first">
+        <Row label="Use a reset" hint={next.expiresAt ? `Uses the one that expires ${day(Date.parse(next.expiresAt))}` : "Uses the one that doesn’t expire"}>
           <Confirm
             label="Use a reset"
             variant="secondary"
