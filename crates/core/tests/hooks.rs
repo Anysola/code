@@ -1,6 +1,6 @@
 //! Hooks: commands the user configures run around tool calls, prompts, stops and session starts,
 //! and can block, add context or keep a turn going, never widen what the agent may do.
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
 mod common;
 
