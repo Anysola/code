@@ -102,11 +102,11 @@ impl Group {
         #[cfg(unix)]
         exec::signal_group(self.pid, libc::SIGKILL);
         #[cfg(windows)]
-        if let Some(tree) = &self.tree {
-            if tree.kill() {
-                self.killed
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
-            }
+        if let Some(tree) = &self.tree
+            && tree.kill()
+        {
+            self.killed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 }
