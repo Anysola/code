@@ -45,6 +45,12 @@ struct Group {
     _tracked: crate::teardown::Tracked,
     /// Its record until it is reaped (see `crate::children`).
     _ours: crate::children::Ours,
+    /// Windows: the Job the hook runs in. A process group does not exist there, and a job the hook
+    /// backgrounds and leaves behind is no longer reachable from its parent, so only the Job finds it.
+    #[cfg(windows)]
+    tree: Option<crate::children::Tree>,
+    #[cfg(windows)]
+    killed: std::sync::atomic::AtomicBool,
 }
 
 impl Group {
@@ -61,7 +67,17 @@ impl Group {
             draining: false,
             _tracked: crate::teardown::track(format!("hook {pid} running: {command}")),
             _ours: crate::children::adopt_tokio(child, crate::children::Leads::Group, mark),
+            #[cfg(windows)]
+            tree: None,
+            #[cfg(windows)]
+            killed: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Windows: the hook's Job, attached right after spawning.
+    #[cfg(windows)]
+    fn hold(&mut self, tree: crate::children::Tree) {
+        self.tree = Some(tree);
     }
 
     fn reaped(&mut self) {
@@ -85,11 +101,30 @@ impl Group {
         // The group's id stays taken while any member lives, so this reaches only them.
         #[cfg(unix)]
         exec::signal_group(self.pid, libc::SIGKILL);
+        #[cfg(windows)]
+        if let Some(tree) = &self.tree {
+            if tree.kill() {
+                self.killed
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
     }
 }
 
 impl Drop for Group {
     fn drop(&mut self) {
+        #[cfg(windows)]
+        if let Some(tree) = self.tree.take() {
+            if self.live || self.draining {
+                // Dropped before the run was done: the hook and what it started die with it.
+                let _ = tree.kill();
+            } else if !self.killed.load(std::sync::atomic::Ordering::Relaxed) && !tree.is_empty() {
+                // A finished hook that left a detached helper running (a SessionEnd hook that must
+                // leave nothing was killed above): closing the Job's handle would kill it, so the
+                // handle stays open until the app ends, as a detached process group survives on Unix.
+                std::mem::forget(tree);
+            }
+        }
         if self.live {
             exec::unregister(self.pid);
             // Never waited for: a drop must not hold up its thread (on Windows `taskkill` would,
@@ -139,13 +174,18 @@ pub async fn run(job: Job<'_>, cancel: &CancellationToken) -> Ran {
     #[cfg(unix)]
     command.process_group(0);
     let mark = crate::children::mark_tokio(&mut command);
+    #[cfg(windows)]
+    let prepared = crate::children::prepare_tree();
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => return Ran::NotStarted(error.to_string()),
     };
     drop(command);
     let pid = child.id().unwrap_or_default();
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut group = Group::new(pid, job.command, &child, mark);
+    #[cfg(windows)]
+    group.hold(prepared.attach_tokio(&child, crate::children::Mark::new()));
     // A hook that does not read its input must not block on a full pipe, nor fail us.
     let stdin = child.stdin.take();
     let input = job.input;

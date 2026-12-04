@@ -778,7 +778,7 @@ fn project_hooks_need_approval_for_their_content() {
     assert!(!marker.exists(), "an unapproved project hook never runs");
     let documents = core.hook_documents();
     assert_eq!(documents.len(), 1);
-    assert_eq!(documents[0].path, file.display().to_string());
+    assert_eq!(Path::new(&documents[0].path), file.as_path());
     assert_eq!(documents[0].decision, None);
     let mut events = core.subscribe();
     core.trust_hooks(&documents[0].path, &documents[0].digest, true)
@@ -1145,7 +1145,7 @@ fn approved_project_hooks_survive_an_edit_until_it_is_reviewed() {
     runtime.block_on(core.reload());
     let listed = core.hook_documents();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].path, file.display().to_string());
+    assert_eq!(Path::new(&listed[0].path), file.as_path());
     assert_eq!(listed[0].digest, anysola_core::hooks::removed_digest());
     assert!(listed[0].hooks.is_empty() && listed[0].decision.is_none());
     assert!(blocked("four"));

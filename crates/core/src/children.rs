@@ -278,6 +278,15 @@ impl Tree {
     }
 }
 
+impl Tree {
+    /// Whether nothing the child started is still running. Windows only counts its Job; elsewhere
+    /// (where a leftover is found by its group) it answers `false`, never "nothing left".
+    #[cfg(windows)]
+    pub fn is_empty(&self) -> bool {
+        self.job.as_ref().is_none_or(job::Job::is_empty)
+    }
+}
+
 impl Drop for Tree {
     fn drop(&mut self) {
         // Windows: closing the Job's handle kills what it holds.
@@ -362,8 +371,10 @@ mod job {
     use windows_sys::Win32::Foundation::{CloseHandle, FALSE, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
+        JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+        TerminateJobObject,
     };
 
     pub struct Job(HANDLE);
@@ -404,6 +415,22 @@ mod job {
         pub fn assign(&self, process: HANDLE) -> bool {
             // SAFETY: both handles are valid for the call; the child's comes from its spawn.
             unsafe { AssignProcessToJobObject(self.0, process) != FALSE }
+        }
+
+        /// No process is left in the Job (a Job that cannot be queried counts as not empty).
+        pub fn is_empty(&self) -> bool {
+            // SAFETY: a zeroed accounting structure is valid; the pointer and size describe it.
+            let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    self.0,
+                    JobObjectBasicAccountingInformation,
+                    std::ptr::from_mut(&mut info).cast::<c_void>(),
+                    std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            ok != FALSE && info.ActiveProcesses == 0
         }
 
         pub fn terminate(&self) -> bool {
