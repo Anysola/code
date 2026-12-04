@@ -91,6 +91,33 @@ fn quote(path: &Path) -> String {
     format!("'{}'", path.display())
 }
 
+/// What a hook writes to learn its own process id: the Windows id (Git Bash's `$$` is its own).
+fn own_pid_command() -> &'static str {
+    if cfg!(windows) {
+        "cat /proc/$$/winpid"
+    } else {
+        "echo $$"
+    }
+}
+
+/// Whether the process (or, on Unix, its group) no longer exists.
+#[cfg(unix)]
+fn process_gone(pid: i32, group: bool) -> bool {
+    // SAFETY: signal 0 only checks whether the process or group exists.
+    unsafe { libc::kill(if group { -pid } else { pid }, 0) != 0 }
+}
+
+#[cfg(windows)]
+fn process_gone(pid: i32, _group: bool) -> bool {
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .output()
+        .unwrap();
+    !String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .any(|word| word == pid.to_string())
+}
+
 /// The stored tool parts of the session, in order.
 fn tool_parts(core: &Core, session_id: &str) -> Vec<(String, ToolState)> {
     core.db()
@@ -859,7 +886,7 @@ fn interrupting_the_turn_kills_a_running_hook() {
     let pid_file = env.home.home().join("hook.pid");
     user_config(
         &env,
-        json!({"hooks": hooks(&[("PreToolUse", Some("Bash"), &format!("echo $$ > {}; sleep 30", quote(&pid_file)))])}),
+        json!({"hooks": hooks(&[("PreToolUse", Some("Bash"), &format!("{} > {}; sleep 30", own_pid_command(), quote(&pid_file)))])}),
     );
     let runtime = runtime();
     let core = runtime.block_on(common::core(&env));
@@ -883,9 +910,8 @@ fn interrupting_the_turn_kills_a_running_hook() {
         .trim()
         .parse()
         .unwrap();
-    // SAFETY: signal 0 only checks whether the process group exists.
-    wait_for("the hook's process group to die", || unsafe {
-        libc::kill(-pid, 0) != 0
+    wait_for("the hook's process group to die", || {
+        process_gone(pid, true)
     });
 }
 
@@ -1356,6 +1382,7 @@ fn a_pre_tool_use_guard_that_cannot_run_blocks() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_moved_project_does_not_let_a_relative_guard_fail_open() {
     let gateway = calls_once(
@@ -1418,6 +1445,7 @@ fn the_anysola_config_file_is_always_asked_before_a_write() {
     assert!(!written);
 }
 
+#[cfg(unix)]
 #[test]
 fn hooks_see_the_file_a_symlink_points_to() {
     let gateway = calls_once(
@@ -1731,7 +1759,8 @@ fn session_end_runs_once_per_started_session_within_its_budget() {
     let pid = env.home.home().join("pid");
     let late = env.home.home().join("late");
     let slow = format!(
-        "echo $$ > {}; sleep 30; touch {}",
+        "{} > {}; sleep 30; touch {}",
+        own_pid_command(),
         quote(&pid),
         quote(&late)
     );
@@ -1787,9 +1816,7 @@ fn session_end_runs_once_per_started_session_within_its_budget() {
         .trim()
         .parse()
         .unwrap();
-    wait_for("the slow hook to be killed", || unsafe {
-        libc::kill(pid, 0) != 0
-    });
+    wait_for("the slow hook to be killed", || process_gone(pid, false));
     std::thread::sleep(Duration::from_millis(200));
     assert!(!late.exists());
 }
