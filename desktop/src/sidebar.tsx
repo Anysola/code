@@ -72,7 +72,7 @@ import {
   TitleBar,
   Tooltip,
 } from "./ui"
-import { formatTokens, GIFT_URL, leftLine, limitsView, NEEDS_PACK, packLow, packPercent, planLine, PLANS_URL, tokensLeft } from "./tokens"
+import { formatTokens, GIFT_URL, leftLine, isPackOnly, limitsView, NEEDS_PACK, PACK_USED_UP, packLow, packPercent, planLine, PLANS_URL, tokensLeft } from "./tokens"
 import { BranchName, worktreeTrouble } from "./worktree"
 
 /** A session's folder as the window names it: the app's own folder is "No project". */
@@ -781,15 +781,28 @@ function AccountRow() {
       </div>
       {view.needsPack ? (
         <div className="flex flex-col gap-1.5 px-2 pt-1 pb-2 [@media(max-height:720px)]:hidden">
-          <p className="text-dense text-muted">{NEEDS_PACK}</p>
-          <span className="flex gap-3 text-2xs">
-            <button onClick={link(PLANS_URL)} className="underline underline-offset-2 hover:text-foreground">
-              See plans
-            </button>
-            <button onClick={link(GIFT_URL)} className="underline underline-offset-2 hover:text-foreground">
-              Redeem a code
-            </button>
-          </span>
+          {isPackOnly(account) ? (
+            <>
+              <p className="text-dense text-muted">{PACK_USED_UP}</p>
+              <span className="flex gap-3 text-2xs">
+                <button onClick={link(GIFT_URL)} className="underline underline-offset-2 hover:text-foreground">
+                  Get or redeem a pack
+                </button>
+              </span>
+            </>
+          ) : (
+            <>
+              <p className="text-dense text-muted">{NEEDS_PACK}</p>
+              <span className="flex gap-3 text-2xs">
+                <button onClick={link(PLANS_URL)} className="underline underline-offset-2 hover:text-foreground">
+                  See plans
+                </button>
+                <button onClick={link(GIFT_URL)} className="underline underline-offset-2 hover:text-foreground">
+                  Redeem a code
+                </button>
+              </span>
+            </>
+          )}
         </div>
       ) : !account.included ? (
         <p className="text-dense px-2 pb-1 text-warning">This plan doesn’t include Anysola Code.</p>

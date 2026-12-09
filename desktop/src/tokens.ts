@@ -98,6 +98,14 @@ export function planName(account: { plan: string | null; packs: CodePack[] }): s
   return plan.charAt(0).toUpperCase() + plan.slice(1)
 }
 
+/**
+ * A pack-only account: a free plan holding at least one pack, used up or not. Its holder came for
+ * the packs alone, so the app sends them to the code page, not the rest of Anysola.
+ */
+export function isPackOnly(account: { plan: string | null; packs: CodePack[] }): boolean {
+  return isFree(account.plan) && account.packs.length > 0
+}
+
 /** The sidebar's account line: "Pro plan", "Code pack", or the product's name when no plan is known. */
 export function planLine(account: { plan: string | null; packs: CodePack[] }): string {
   const name = planName(account)
@@ -122,7 +130,10 @@ export function limitsView(account: { plan: string | null; packs: CodePack[] }):
 
 export const NEEDS_PACK = "Anysola Code runs on a Pro plan or a Code pack."
 export const PLANS_URL = "https://www.anysola.com/pricing"
-export const GIFT_URL = "https://www.anysola.com/gift"
+/** Where a pack code is redeemed and packs are managed (the one page a pack holder needs). */
+export const GIFT_URL = "https://code.anysola.com/"
+/** What a pack-only account sees where others get {@link NEEDS_PACK}. */
+export const PACK_USED_UP = "Your Code pack is used up."
 
 /**
  * What the saved-resets row shows: every reset held, and either the one "Use" spends (the server's

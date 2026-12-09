@@ -438,13 +438,16 @@ export function tilde(path: string) {
 }
 
 /** A row that opens a page in the browser; the address says where it goes. */
-export function LinkRow({ label, url }: { label: string; url: string }) {
+export function LinkRow({ label, url, hint }: { label: string; url: string; hint?: string }) {
   return (
     <button type="button"
       onClick={() => openExternal(url)}
       className="group flex min-h-12 w-full items-center gap-4 px-4 py-2.5 text-left transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-default/40 focus-visible:status-focused-field"
     >
-      <span className="min-w-0 flex-1 text-sm">{label}</span>
+      <span className="min-w-0 flex-1 text-sm">
+        {label}
+        {hint && <span className="text-2xs block text-muted">{hint}</span>}
+      </span>
       <span className="text-2xs min-w-0 truncate text-muted">{url.replace(/^https:\/\//, "").replace(/\/$/, "")}</span>
       <ArrowUpRight className="size-3.5 shrink-0 text-muted group-hover:text-foreground" />
     </button>

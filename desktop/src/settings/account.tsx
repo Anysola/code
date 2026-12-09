@@ -3,7 +3,7 @@ import { useEffect, useState } from "react"
 
 import type { Account, CodePack, Usage, Window as AccountWindow } from "../bridge"
 import { currentBridge, loadAccount, requireSignIn, setAccount, signOut, useStore } from "../store"
-import { GIFT_URL, leftLine, limitsView, modelNames, NEEDS_PACK, packLow, packPercent, planName, PLANS_URL, packsNoun, savedResets } from "../tokens"
+import { GIFT_URL, leftLine, limitsView, modelNames, isPackOnly, NEEDS_PACK, PACK_USED_UP, packLow, packPercent, planName, PLANS_URL, packsNoun, savedResets } from "../tokens"
 import { ago, btn, cn, resetsIn } from "../ui"
 import { Confirm, day, Group, LinkRow, Loaded, message, Row, Section, Segmented, useLoad, Value } from "./controls"
 
@@ -32,6 +32,11 @@ function Expired() {
 }
 
 const plan = (a: Live) => planName(a) ?? "No plan"
+
+/** The one link a pack-only account gets in place of the rest of Anysola. */
+function YourPacks() {
+  return <LinkRow label="Your packs" url={GIFT_URL} hint="Credits left, spend per model and new codes" />
+}
 
 // ---------------------------------------------------------------------------
 // Account
@@ -62,11 +67,17 @@ export function AccountSection() {
             </Row>
           </Group>
           <Devices />
-          <Group label="On account.anysola.com">
-            <LinkRow label="Manage account" url="https://account.anysola.com/" />
-            <LinkRow label="Security" url="https://account.anysola.com/security" />
-            <LinkRow label="Connected apps" url="https://account.anysola.com/apps" />
-          </Group>
+          {account && isPackOnly(account) ? (
+            <Group>
+              <YourPacks />
+            </Group>
+          ) : (
+            <Group label="On account.anysola.com">
+              <LinkRow label="Manage account" url="https://account.anysola.com/" />
+              <LinkRow label="Security" url="https://account.anysola.com/security" />
+              <LinkRow label="Connected apps" url="https://account.anysola.com/apps" />
+            </Group>
+          )}
           <Group>
             <Row label="Sign out" hint="Your sessions stay on this computer">
               <button onClick={() => void signOut()} className={btn("secondary", "sm")}>
@@ -143,7 +154,7 @@ export function UsageSection() {
       ) : (
         <>
           {view.windows && <Limits account={account} />}
-          {view.needsPack && <NeedsPack />}
+          {view.needsPack && <NeedsPack packOnly={!!account && isPackOnly(account)} />}
           {account && account.packs.length > 0 && <Packs packs={account.packs} free={!view.windows} />}
           {view.event && account?.event && <Promotion event={account.event} />}
           {view.resets && account && <Bank account={account} />}
@@ -204,11 +215,17 @@ function Meter({ label, window: w, blocking }: { label: string; window: AccountW
 }
 
 /** A free account with no pack to spend: what runs Code for it, and where to get one. */
-function NeedsPack() {
+function NeedsPack({ packOnly }: { packOnly: boolean }) {
   return (
-    <Group label="Anysola Code" note={NEEDS_PACK}>
-      <LinkRow label="See plans" url={PLANS_URL} />
-      <LinkRow label="Redeem a code" url={GIFT_URL} />
+    <Group label="Anysola Code" note={packOnly ? PACK_USED_UP : NEEDS_PACK}>
+      {packOnly ? (
+        <LinkRow label="Get or redeem a pack" url={GIFT_URL} />
+      ) : (
+        <>
+          <LinkRow label="See plans" url={PLANS_URL} />
+          <LinkRow label="Redeem a code" url={GIFT_URL} />
+        </>
+      )}
     </Group>
   )
 }
@@ -428,15 +445,30 @@ export function BillingSection() {
         <Expired />
       ) : (
         <>
-          <Group note="Payments happen on account.anysola.com. The app never asks for card details.">
-            <Row label="Plan" hint={account && !limitsView(account).windows ? undefined : "Chat and Code share a 5-hour and a weekly limit"}>
-              <Value>{account ? plan(account) : "…"}</Value>
-            </Row>
-          </Group>
-          <Group>
-            <LinkRow label="Manage billing" url="https://account.anysola.com/billing" />
-            <LinkRow label="See plans" url="https://www.anysola.com/pricing" />
-          </Group>
+          {account && isPackOnly(account) ? (
+            <>
+              <Group>
+                <Row label="Plan">
+                  <Value>{plan(account)}</Value>
+                </Row>
+              </Group>
+              <Group>
+                <YourPacks />
+              </Group>
+            </>
+          ) : (
+            <>
+              <Group note="Payments happen on account.anysola.com. The app never asks for card details.">
+                <Row label="Plan" hint={account && !limitsView(account).windows ? undefined : "Chat and Code share a 5-hour and a weekly limit"}>
+                  <Value>{account ? plan(account) : "…"}</Value>
+                </Row>
+              </Group>
+              <Group>
+                <LinkRow label="Manage billing" url="https://account.anysola.com/billing" />
+                <LinkRow label="See plans" url="https://www.anysola.com/pricing" />
+              </Group>
+            </>
+          )}
         </>
       )}
     </Section>

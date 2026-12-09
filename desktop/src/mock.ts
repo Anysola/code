@@ -423,7 +423,7 @@ const info: Info = {
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
-/** The packs the `?state=` picks: `credit-pack` (a Pro plan, one pack counted in credits), `pack` (a Pro plan, windows full, one pack), `packs` (two), `pack-low` (one nearly used up), `free-pack` (a free plan with one pack: the windows are full in the data and hidden in the app), `free` (a free plan, no pack). */
+/** The packs the `?state=` picks (pack-only accounts, free plan with packs: `free-pack`, `free-credit-pack`, `free-pack-used`; no pack at all: `free`): `credit-pack` (a Pro plan, one pack counted in credits), `pack` (a Pro plan, windows full, one pack), `packs` (two), `pack-low` (one nearly used up), `free-pack` (a free plan with one pack: the windows are full in the data and hidden in the app), `free` (a free plan, no pack). */
 function packsFor(state: string): CodePack[] {
   const pack = (id: string, models: string[], tokens: number, usedTokens: number, days: number, unit?: "credits"): CodePack => ({
     id,
@@ -433,7 +433,9 @@ function packsFor(state: string): CodePack[] {
     ...(unit ? { unit } : {}),
     expiresAt: iso(now + days * 86_400_000),
   })
-  if (state === "free-pack") return [pack("pk_1", ["claude-sonnet-5-5", "claude-haiku-5-5"], 500_000_000, 88_000_000, 7)]
+  // A pack-only account (free plan) whose one pack is used up: the sidebar offers the code page only.
+  if (state === "free-pack-used") return [pack("pk_1", ["claude-sonnet-5-5"], 500_000_000, 500_000_000, 7, "credits")]
+  if (state === "free-pack" || state === "free-credit-pack") return [pack("pk_1", ["claude-sonnet-5-5", "claude-haiku-5-5"], 500_000_000, 88_000_000, 7, state === "free-pack" ? undefined : "credits")]
   if (state === "pack") return [pack("pk_1", ["claude-sonnet-5-5"], 500_000_000, 88_000_000, 7)]
   if (state === "packs")
     return [
@@ -451,10 +453,10 @@ function packsFor(state: string): CodePack[] {
 }
 
 function accountFor(state: string, bank: number): Account {
-  const limited = state === "limited" || state === "crowded" || state === "pack" || state === "free-pack"
+  const limited = state === "limited" || state === "crowded" || state === "pack" || state === "free-pack" || state === "free-pack-used" || state === "free-credit-pack"
   // A free account: the gateway still sends the windows (old clients read them), but no resets;
   // the app shows its packs only.
-  const free = state === "free" || state === "free-pack"
+  const free = state === "free" || state === "free-pack" || state === "free-pack-used" || state === "free-credit-pack"
   const packs = packsFor(state)
   const resets = [
     { id: "rst_1", expiresAt: iso(now + 9 * 86_400_000), scope: "five_hour" as const },

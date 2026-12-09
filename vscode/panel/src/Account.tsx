@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 
 import type { Account as AccountData, CodePack, Device, Window as AccountWindow } from "../../../desktop/src/bridge"
-import { GIFT_URL, leftLine, limitsView, modelNames, NEEDS_PACK, packLow, packPercent, packsNoun, planName, PLANS_URL, savedResets } from "../../../desktop/src/tokens"
+import { GIFT_URL, leftLine, limitsView, modelNames, isPackOnly, NEEDS_PACK, PACK_USED_UP, packLow, packPercent, packsNoun, planName, PLANS_URL, savedResets } from "../../../desktop/src/tokens"
 import { confirm, invoke, openUrl } from "./host"
 import { NoticeBar } from "./Banner"
 import { Icon } from "./Icon"
@@ -188,14 +188,27 @@ export function AccountPage() {
                 </Group>
               )}
               {view.needsPack && (
-                <Group title="Anysola Code" note={NEEDS_PACK}>
+                <Group title="Anysola Code" note={live && isPackOnly(live) ? PACK_USED_UP : NEEDS_PACK}>
                   <div className="buttons">
-                    <button className="secondary" onClick={() => void openUrl(PLANS_URL)}>See plans</button>
-                    <button className="secondary" onClick={() => void openUrl(GIFT_URL)}>Redeem a code</button>
+                    {live && isPackOnly(live) ? (
+                      <button className="secondary" onClick={() => void openUrl(GIFT_URL)}>Get or redeem a pack</button>
+                    ) : (
+                      <>
+                        <button className="secondary" onClick={() => void openUrl(PLANS_URL)}>See plans</button>
+                        <button className="secondary" onClick={() => void openUrl(GIFT_URL)}>Redeem a code</button>
+                      </>
+                    )}
                   </div>
                 </Group>
               )}
               {live && live.packs.length > 0 && <Packs packs={live.packs} free={!view.windows} />}
+              {live && isPackOnly(live) && (
+                <Group title="Your packs">
+                  <Row label="Your packs" hint="Credits left, spend per model and new codes">
+                    <button className="secondary" onClick={() => void openUrl(GIFT_URL)}>Open</button>
+                  </Row>
+                </Group>
+              )}
               {view.event && live?.event && (
                 <Group title="Running now">
                   <Row label={live.event.label} hint={`${live.event.mode === "unlimited" ? "Use isn't counted" : "Use counts at a lower rate"}${live.event.until ? ` until ${day(Date.parse(live.event.until))}` : ""}`} />

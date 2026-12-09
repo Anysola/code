@@ -4,6 +4,12 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.8.9
+
+- **Packs and codes on their own page:** an account that runs on Code packs is sent to code.anysola.com to redeem a
+  code and see its packs; Settings and the VS Code account page show one "Your packs" link instead of the account
+  and billing links of the rest of Anysola, and a used-up pack offers only "Get or redeem a pack".
+
 ## 1.8.8
 
 - **Code packs in credits:** a Code pack the gateway counts in credits is shown as credits ("412M of 500M credits

@@ -3,7 +3,7 @@
 import { useState } from "react"
 
 import type { Account } from "../../../desktop/src/bridge"
-import { GIFT_URL, hasPackLeft, limitsView, NEEDS_PACK, PLANS_URL } from "../../../desktop/src/tokens"
+import { GIFT_URL, hasPackLeft, isPackOnly, limitsView, NEEDS_PACK, PACK_USED_UP, PLANS_URL } from "../../../desktop/src/tokens"
 import { invoke, openUrl } from "./host"
 import { Icon } from "./Icon"
 import { chooseModel, dismissNotice, retryConnection, setAccount, showAccount, signOut, useStore } from "./store"
@@ -103,9 +103,15 @@ function useBanner(): React.ReactNode {
   // Free plan with no pack, or a refusal of this account: sending needs a plan or a code.
   if ((live && limitsView(live).needsPack) || failed?.errorKind === "access")
     return (
-      <Strip icon="lock" title={failed?.errorKind === "access" ? failed.error : NEEDS_PACK}>
-        <button className="secondary" onClick={() => void openUrl(GIFT_URL).catch(() => undefined)}>Redeem a code</button>
-        <button className="link" onClick={() => void openUrl(PLANS_URL).catch(() => undefined)}>See plans</button>
+      <Strip icon="lock" title={failed?.errorKind === "access" ? failed.error : live && isPackOnly(live) ? PACK_USED_UP : NEEDS_PACK}>
+        {live && isPackOnly(live) ? (
+          <button className="secondary" onClick={() => void openUrl(GIFT_URL).catch(() => undefined)}>Get or redeem a pack</button>
+        ) : (
+          <>
+            <button className="secondary" onClick={() => void openUrl(GIFT_URL).catch(() => undefined)}>Redeem a code</button>
+            <button className="link" onClick={() => void openUrl(PLANS_URL).catch(() => undefined)}>See plans</button>
+          </>
+        )}
       </Strip>
     )
   if (failed?.errorKind === "model")

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { formatTokens, leftLine, modelNames, packLow, packPercent, packsNoun, planLine, planName, tokensLeft, withPackUse } from "../src/tokens.ts"
+import { formatTokens, leftLine, isPackOnly, modelNames, packLow, packPercent, packsNoun, planLine, planName, tokensLeft, withPackUse } from "../src/tokens.ts"
 
 test("formatTokens follows the account's K/M/B rule", () => {
   assert.equal(formatTokens(500_000_000), "500M")
@@ -102,4 +102,21 @@ test("a free account on a Code pack is named for the pack, not Free", () => {
   assert.equal(planLine({ plan: "pro", packs: [pack] }), "Pro plan")
   assert.equal(planName({ plan: null, packs: [pack] }), null)
   assert.equal(planLine({ plan: null, packs: [] }), "Anysola")
+})
+
+test("a pack-only account is a free plan with at least one pack, used up or not", async () => {
+  const { GIFT_URL, limitsView } = await import("../src/tokens.ts")
+  const left = { id: "p", models: [], tokens: 100, usedTokens: 10, expiresAt: null }
+  const spent = { ...left, usedTokens: 100 }
+  assert.equal(isPackOnly({ plan: "free", packs: [left] }), true)
+  assert.equal(isPackOnly({ plan: "Free ", packs: [spent] }), true, "used up still counts")
+  assert.equal(isPackOnly({ plan: "free", packs: [] }), false)
+  assert.equal(isPackOnly({ plan: "pro", packs: [left] }), false)
+  assert.equal(isPackOnly({ plan: "team", packs: [] }), false)
+  assert.equal(isPackOnly({ plan: null, packs: [left] }), false)
+  // The sidebar's "needs a pack" state: a used-up pack-only account vs a free account with none.
+  assert.equal(limitsView({ plan: "free", packs: [spent] }).needsPack, true)
+  assert.equal(isPackOnly({ plan: "free", packs: [spent] }) && limitsView({ plan: "free", packs: [spent] }).needsPack, true)
+  assert.equal(isPackOnly({ plan: "free", packs: [] }), false)
+  assert.equal(GIFT_URL, "https://code.anysola.com/")
 })
