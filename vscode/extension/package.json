@@ -2,7 +2,7 @@
   "name": "anysola-code",
   "publisher": "anysola",
   "displayName": "Anysola Code",
-  "description": "Anysola Code, the coding agent, in VS Code: chat, sessions and MCP servers. Needs an Anysola account with a Pro or Team plan or a Code pack.",
+  "description": "Anysola Code, the coding agent, in VS Code: chat, sessions and MCP servers. Needs an Anysola account with a Pro or Team plan, or a Code pack (its code is enough, no account).",
   "version": "0.0.0",
   "license": "MIT",
   "icon": "icon.png",

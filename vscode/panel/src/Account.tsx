@@ -1,13 +1,13 @@
 // Account and usage inside the chat panel: plan, the 5-hour and weekly limits, Code packs, saved resets, devices.
 // The same facts as the desktop's Account and Usage pages (desktop/src/settings/account.tsx), on VS Code's theme.
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import type { Account as AccountData, CodePack, Device, Window as AccountWindow } from "../../../desktop/src/bridge"
-import { GIFT_URL, leftLine, limitsView, modelNames, isPackOnly, NEEDS_PACK, PACK_USED_UP, packLow, packPercent, packsNoun, planName, PLANS_URL, savedResets } from "../../../desktop/src/tokens"
+import { CODE_PLACEHOLDER, GIFT_URL, leftLine, limitsView, modelNames, isPackOnly, NEEDS_PACK, PACK_USED_UP, packLow, packPercent, packsNoun, planName, PLANS_URL, savedResets } from "../../../desktop/src/tokens"
 import { confirm, invoke, openUrl } from "./host"
 import { NoticeBar } from "./Banner"
 import { Icon } from "./Icon"
-import { loadAccount, setAccount, showChat, signOut, useStore } from "./store"
+import { addPackCode, focusAddCode, loadAccount, setAccount, showChat, signOut, useStore } from "./store"
 import { ago, until } from "./util"
 
 type Live = Extract<AccountData, { expired: false }>
@@ -75,6 +75,55 @@ function Packs({ packs, free }: { packs: CodePack[]; free: boolean }) {
           </Row>
         )
       })}
+    </Group>
+  )
+}
+
+/** A code holder's way to more: a pack code typed here joins the packs this sign-in already holds. The used-up notes' "Add a code" focuses the box. */
+function AddCode() {
+  const ask = useStore((s) => s.addCode)
+  const box = useRef<HTMLInputElement>(null)
+  const [code, setCode] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [added, setAdded] = useState<string | null>(null)
+  useEffect(() => {
+    if (ask > 0) box.current?.focus()
+  }, [ask])
+  const submit = async () => {
+    if (!code.trim() || busy) return
+    setBusy(true)
+    setProblem(null)
+    setAdded(null)
+    try {
+      const done = await addPackCode(code)
+      setAdded(done.already ? "That code is already on this sign-in." : done.pack ? `Added: ${leftLine(done.pack)}.` : "Code added.")
+      setCode("")
+    } catch (e) {
+      setProblem(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Group title="Add a code" note="Another pack for this sign-in. It adds to the packs below.">
+      <form className="addcode" onSubmit={(e) => { e.preventDefault(); void submit() }}>
+        <input
+          ref={box}
+          className="field mono"
+          value={code}
+          onChange={(e) => { setCode(e.target.value); setProblem(null); setAdded(null) }}
+          placeholder={CODE_PLACEHOLDER}
+          aria-label="Pack code"
+          aria-invalid={problem !== null}
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <button type="submit" className="secondary" disabled={!code.trim() || busy}>{busy ? "Adding…" : "Add"}</button>
+      </form>
+      {problem && <div className="line problem" role="alert"><Icon name="warning" /><span className="selectable">{problem}</span></div>}
+      {added && <div className="muted small" role="status">{added}</div>}
     </Group>
   )
 }
@@ -190,7 +239,9 @@ export function AccountPage() {
               {view.needsPack && (
                 <Group title="Anysola Code" note={live && isPackOnly(live) ? PACK_USED_UP : NEEDS_PACK}>
                   <div className="buttons">
-                    {live && isPackOnly(live) ? (
+                    {live?.holder ? (
+                      <button className="secondary" onClick={focusAddCode}>Add a code</button>
+                    ) : live && isPackOnly(live) ? (
                       <button className="secondary" onClick={() => void openUrl(GIFT_URL)}>Get or redeem a pack</button>
                     ) : (
                       <>
@@ -201,6 +252,7 @@ export function AccountPage() {
                   </div>
                 </Group>
               )}
+              {live?.holder && <AddCode />}
               {live && live.packs.length > 0 && <Packs packs={live.packs} free={!view.windows} />}
               {live && isPackOnly(live) && (
                 <Group title="Your packs">
@@ -222,7 +274,7 @@ export function AccountPage() {
             <div className="buttons">
               <button className="secondary" onClick={() => void signOut()}>Sign out</button>
             </div>
-            <p className="muted small">Your sessions stay on this computer.</p>
+            <p className="muted small">{live?.holder ? "Keep your code: you need it to sign in again. Your sessions stay on this computer." : "Your sessions stay on this computer."}</p>
           </section>
         </div>
       </div>

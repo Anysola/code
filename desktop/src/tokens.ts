@@ -91,7 +91,9 @@ export function isFree(plan: string | null | undefined): boolean {
  * named for the pack ("Code pack"), since "Free" beside a paid pack reads as a mistake; with no
  * pack left it is "Free" again. `null`: no plan known.
  */
-export function planName(account: { plan: string | null; packs: CodePack[] }): string | null {
+export function planName(account: { plan: string | null; packs: CodePack[]; holder?: boolean }): string | null {
+  // A holder has no plan to name: what runs Code for it is the pack, used up or not.
+  if (account.holder) return "Code pack"
   const plan = account.plan?.trim()
   if (!plan) return null
   if (isFree(plan) && hasPackLeft(account.packs)) return "Code pack"
@@ -100,14 +102,15 @@ export function planName(account: { plan: string | null; packs: CodePack[] }): s
 
 /**
  * A pack-only account: a free plan holding at least one pack, used up or not. Its holder came for
- * the packs alone, so the app sends them to the code page, not the rest of Anysola.
+ * the packs alone, so the app sends them to the code page, not the rest of Anysola. A holder (signed
+ * in with a code, no account) is always one, with a pack or not.
  */
-export function isPackOnly(account: { plan: string | null; packs: CodePack[] }): boolean {
-  return isFree(account.plan) && account.packs.length > 0
+export function isPackOnly(account: { plan: string | null; packs: CodePack[]; holder?: boolean }): boolean {
+  return !!account.holder || (isFree(account.plan) && account.packs.length > 0)
 }
 
 /** The sidebar's account line: "Pro plan", "Code pack", or the product's name when no plan is known. */
-export function planLine(account: { plan: string | null; packs: CodePack[] }): string {
+export function planLine(account: { plan: string | null; packs: CodePack[]; holder?: boolean }): string {
   const name = planName(account)
   if (!name) return "Anysola"
   return name === "Code pack" ? name : `${name} plan`
@@ -118,13 +121,13 @@ export function planLine(account: { plan: string | null; packs: CodePack[] }): s
  * the windows, saved resets or events (the server sends none that apply); every other plan
  * sees all of it. `needsPack` is a free account with no pack that has tokens left.
  */
-export function limitsView(account: { plan: string | null; packs: CodePack[] }): {
+export function limitsView(account: { plan: string | null; packs: CodePack[]; holder?: boolean }): {
   windows: boolean
   resets: boolean
   event: boolean
   needsPack: boolean
 } {
-  const free = isFree(account.plan)
+  const free = isFree(account.plan) || !!account.holder
   return { windows: !free, resets: !free, event: !free, needsPack: free && !hasPackLeft(account.packs) }
 }
 
@@ -134,6 +137,13 @@ export const PLANS_URL = "https://www.anysola.com/pricing"
 export const GIFT_URL = "https://code.anysola.com/"
 /** What a pack-only account sees where others get {@link NEEDS_PACK}. */
 export const PACK_USED_UP = "Your Code pack is used up."
+/** The Terms and Privacy Policy a code holder agrees to when signing in. */
+export const TERMS_URL = "https://www.anysola.com/terms"
+export const PRIVACY_URL = "https://www.anysola.com/privacy"
+/** A holder's pack code as typed: trimmed and lower case, as the shell sends it. */
+export const normalizeCode = (code: string) => code.trim().toLowerCase()
+/** Shown in the code box. */
+export const CODE_PLACEHOLDER = "abc-12345678"
 
 /**
  * What the saved-resets row shows: every reset held, and either the one "Use" spends (the server's

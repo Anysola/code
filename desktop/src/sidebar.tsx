@@ -45,6 +45,7 @@ import {
   newScratchSession,
   newSession,
   openSession,
+  focusAddCode,
   openSettings,
   pickFolder,
   renameSession,
@@ -752,11 +753,14 @@ function AccountRow() {
             <span className="flex-1">Help and docs</span>
             <ArrowUpRight className="size-3.5 text-muted" />
           </MenuItem>
-          <MenuItem onSelect={link(FEEDBACK)}>
-            <MessageSquareText className="size-3.5 text-muted" />
-            <span className="flex-1">Send feedback</span>
-            <ArrowUpRight className="size-3.5 text-muted" />
-          </MenuItem>
+          {/* Feedback goes through account.anysola.com: a code holder has no account there. */}
+          {!account.holder && (
+            <MenuItem onSelect={link(FEEDBACK)}>
+              <MessageSquareText className="size-3.5 text-muted" />
+              <span className="flex-1">Send feedback</span>
+              <ArrowUpRight className="size-3.5 text-muted" />
+            </MenuItem>
+          )}
           <MenuItem
             onSelect={() => {
               close()
@@ -771,11 +775,13 @@ function AccountRow() {
           <MenuItem
             onSelect={() => {
               close()
+              // A code holder confirms in Settings: the code is what signs in again.
+              if (account.holder) return openSettings("account")
               // A delete waiting behind Undo goes through before the sessions are put away.
               void flushDeletes().then(signOut)
             }}
           >
-            <LogOut className="size-3.5 text-muted" /> Sign out
+            <LogOut className="size-3.5 text-muted" /> Sign out{account.holder ? "…" : ""}
           </MenuItem>
         </Popover>
       </div>
@@ -785,9 +791,21 @@ function AccountRow() {
             <>
               <p className="text-dense text-muted">{PACK_USED_UP}</p>
               <span className="flex gap-3 text-2xs">
-                <button onClick={link(GIFT_URL)} className="underline underline-offset-2 hover:text-foreground">
-                  Get or redeem a pack
-                </button>
+                {account.holder ? (
+                  <button
+                    onClick={() => {
+                      close()
+                      focusAddCode()
+                    }}
+                    className="underline underline-offset-2 hover:text-foreground"
+                  >
+                    Add a code
+                  </button>
+                ) : (
+                  <button onClick={link(GIFT_URL)} className="underline underline-offset-2 hover:text-foreground">
+                    Get or redeem a pack
+                  </button>
+                )}
               </span>
             </>
           ) : (

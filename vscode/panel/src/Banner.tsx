@@ -6,7 +6,7 @@ import type { Account } from "../../../desktop/src/bridge"
 import { GIFT_URL, hasPackLeft, isPackOnly, limitsView, NEEDS_PACK, PACK_USED_UP, PLANS_URL } from "../../../desktop/src/tokens"
 import { invoke, openUrl } from "./host"
 import { Icon } from "./Icon"
-import { chooseModel, dismissNotice, retryConnection, setAccount, showAccount, signOut, useStore } from "./store"
+import { chooseModel, dismissNotice, focusAddCode, retryConnection, setAccount, showAccount, signOut, useStore } from "./store"
 import { until } from "./util"
 
 type Signed = Extract<Account, { expired: false }>
@@ -104,7 +104,9 @@ function useBanner(): React.ReactNode {
   if ((live && limitsView(live).needsPack) || failed?.errorKind === "access")
     return (
       <Strip icon="lock" title={failed?.errorKind === "access" ? failed.error : live && isPackOnly(live) ? PACK_USED_UP : NEEDS_PACK}>
-        {live && isPackOnly(live) ? (
+        {live?.holder ? (
+          <button className="secondary" onClick={focusAddCode}>Add a code</button>
+        ) : live && isPackOnly(live) ? (
           <button className="secondary" onClick={() => void openUrl(GIFT_URL).catch(() => undefined)}>Get or redeem a pack</button>
         ) : (
           <>

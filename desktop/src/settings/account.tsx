@@ -1,10 +1,11 @@
 /** The account's sections: Account (plan, devices), Usage (limits, resets, requests), Billing. */
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import type { Account, CodePack, Usage, Window as AccountWindow } from "../bridge"
-import { currentBridge, loadAccount, requireSignIn, setAccount, signOut, useStore } from "../store"
-import { GIFT_URL, leftLine, limitsView, modelNames, isPackOnly, NEEDS_PACK, PACK_USED_UP, packLow, packPercent, planName, PLANS_URL, packsNoun, savedResets } from "../tokens"
+import { addPackCode, currentBridge, focusAddCode, loadAccount, requireSignIn, setAccount, signOut, useStore } from "../store"
+import { CODE_PLACEHOLDER, GIFT_URL, leftLine, limitsView, modelNames, isPackOnly, NEEDS_PACK, PACK_USED_UP, packLow, packPercent, planName, PLANS_URL, packsNoun, savedResets } from "../tokens"
 import { ago, btn, cn, resetsIn } from "../ui"
+import { input } from "./mcp"
 import { Confirm, day, Group, LinkRow, Loaded, message, Row, Section, Segmented, useLoad, Value } from "./controls"
 
 type Live = Extract<Account, { expired: false }>
@@ -32,6 +33,81 @@ function Expired() {
 }
 
 const plan = (a: Live) => planName(a) ?? "No plan"
+
+/**
+ * A code holder's way to more: a pack code typed here joins the packs this sign-in already holds.
+ * The used-up notes' "Add a code" focuses the box; a code is passed on and not kept.
+ */
+function AddCode() {
+  const ask = useStore((s) => s.addCode)
+  const box = useRef<HTMLInputElement>(null)
+  const [code, setCode] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [added, setAdded] = useState<string | null>(null)
+  useEffect(() => {
+    if (ask > 0) box.current?.focus()
+  }, [ask])
+  const submit = async () => {
+    if (!code.trim() || busy) return
+    setBusy(true)
+    setProblem(null)
+    setAdded(null)
+    try {
+      const done = await addPackCode(code)
+      setAdded(done.already ? "That code is already on this sign-in." : done.pack ? `Added: ${leftLine(done.pack)}.` : "Code added.")
+      setCode("")
+    } catch (e) {
+      setProblem(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Group label="Add a code" note="Another pack for this sign-in. Your packs are listed under Usage.">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          void submit()
+        }}
+        className="flex min-h-12 flex-col gap-2 px-4 py-2.5"
+      >
+        <div className="flex items-center gap-2">
+          <input
+            ref={box}
+            value={code}
+            onChange={(e) => {
+              setCode(e.target.value)
+              setProblem(null)
+              setAdded(null)
+            }}
+            placeholder={CODE_PLACEHOLDER}
+            aria-label="Pack code"
+            aria-invalid={problem !== null}
+            autoCapitalize="none"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            className={cn(input, "flex-1 font-mono")}
+          />
+          <button type="submit" disabled={!code.trim() || busy} className={btn("secondary", "sm", "shrink-0")}>
+            {busy ? "Adding…" : "Add"}
+          </button>
+        </div>
+        {problem && (
+          <p role="alert" className="text-dense text-danger">
+            {problem}
+          </p>
+        )}
+        {added && (
+          <p role="status" className="text-dense text-muted">
+            {added}
+          </p>
+        )}
+      </form>
+    </Group>
+  )
+}
 
 /** The one link a pack-only account gets in place of the rest of Anysola. */
 function YourPacks() {
@@ -67,6 +143,7 @@ export function AccountSection() {
             </Row>
           </Group>
           <Devices />
+          {account?.holder && <AddCode />}
           {account && isPackOnly(account) ? (
             <Group>
               <YourPacks />
@@ -79,11 +156,24 @@ export function AccountSection() {
             </Group>
           )}
           <Group>
-            <Row label="Sign out" hint="Your sessions stay on this computer">
-              <button onClick={() => void signOut()} className={btn("secondary", "sm")}>
-                Sign out
-              </button>
-            </Row>
+            {account?.holder ? (
+              <Row label="Sign out" hint="Your sessions stay on this computer">
+                <Confirm
+                  label="Sign out"
+                  variant="secondary"
+                  danger={false}
+                  question="Keep your code: you need it to sign in again."
+                  action="Sign out"
+                  run={() => signOut()}
+                />
+              </Row>
+            ) : (
+              <Row label="Sign out" hint="Your sessions stay on this computer">
+                <button onClick={() => void signOut()} className={btn("secondary", "sm")}>
+                  Sign out
+                </button>
+              </Row>
+            )}
           </Group>
         </>
       )}
@@ -154,7 +244,7 @@ export function UsageSection() {
       ) : (
         <>
           {view.windows && <Limits account={account} />}
-          {view.needsPack && <NeedsPack packOnly={!!account && isPackOnly(account)} />}
+          {view.needsPack && <NeedsPack packOnly={!!account && isPackOnly(account)} holder={!!account?.holder} />}
           {account && account.packs.length > 0 && <Packs packs={account.packs} free={!view.windows} />}
           {view.event && account?.event && <Promotion event={account.event} />}
           {view.resets && account && <Bank account={account} />}
@@ -215,10 +305,16 @@ function Meter({ label, window: w, blocking }: { label: string; window: AccountW
 }
 
 /** A free account with no pack to spend: what runs Code for it, and where to get one. */
-function NeedsPack({ packOnly }: { packOnly: boolean }) {
+function NeedsPack({ packOnly, holder }: { packOnly: boolean; holder: boolean }) {
   return (
     <Group label="Anysola Code" note={packOnly ? PACK_USED_UP : NEEDS_PACK}>
-      {packOnly ? (
+      {holder ? (
+        <Row label="Add a code" hint="A new pack code gets you going again">
+          <button onClick={focusAddCode} className={btn("secondary", "sm")}>
+            Add a code
+          </button>
+        </Row>
+      ) : packOnly ? (
         <LinkRow label="Get or redeem a pack" url={GIFT_URL} />
       ) : (
         <>

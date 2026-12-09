@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use anysola_core::gateway::account::Method;
+use anysola_core::gateway::account::{Method, device_name};
 use anysola_core::gateway::limits::{Banked, Limits, Pack};
 
 use anysola_core::gateway::{Gateway, Token, env_token};
@@ -81,13 +81,43 @@ pub async fn login_wait(app: State<'_, App>) -> Answer {
     };
     let db = app.db()?;
     // One stored login: an expired one left beside it would be what the next sign-out uncovers.
-    if let Some((_, old)) = db.anysola_credential().map_err(text)? {
-        let _ = Gateway::new(Some(Token::Login(old))).revoke_self().await;
-    }
-    db.remove_integration_credentials("anysola").map_err(text)?;
-    db.insert_anysola_login(&credential).map_err(text)?;
+    gateway.replace_login(db, &credential).await?;
     app.drop_cores().await;
     Ok(json!({"signedIn": true}))
+}
+
+/// Signs in with a Code pack's code alone. The code is never logged or kept: it goes to the
+/// gateway once and the answer's token is what is stored.
+#[tauri::command]
+pub async fn pack_login(app: State<'_, App>, code: String) -> Answer {
+    // The variable wins over any stored login: signing in would change nothing.
+    if env_token().is_some() {
+        return Err(ENV_REJECTED.into());
+    }
+    let db = app.db()?;
+    let gateway = Gateway::new(None);
+    let login = gateway
+        .pack_login(&code, &device_name())
+        .await
+        .map_err(for_window)?;
+    // A login attempt that was waiting for the browser is moot now.
+    ATTEMPT.send_modify(|n| *n += 1);
+    *app.login.lock().await = None;
+    gateway.replace_login(db, &login.credential).await?;
+    app.drop_cores().await;
+    Ok(json!({"signedIn": true, "fresh": login.fresh}))
+}
+
+/// Adds another code to the signed-in holder; answers `{already}` (the window then reloads the
+/// account to show the new pack).
+#[tauri::command]
+pub async fn pack_add(app: State<'_, App>, code: String) -> Answer {
+    let (gateway, env) = gateway(&app)?.ok_or(SIGNED_OUT)?;
+    if env {
+        return Err(ENV_REJECTED.into());
+    }
+    let body = gateway.pack_add(&code).await.map_err(for_window)?;
+    Ok(json!({"already": body.get("already").and_then(Value::as_bool) == Some(true)}))
 }
 
 /// The signed-in gateway, or `None` when there is no token.
@@ -183,6 +213,8 @@ pub(crate) fn account_json(body: &Value) -> Value {
     json!({
         "expired": false,
         "plan": body.get("plan"),
+        // Signed in with a code alone: no Anysola account behind it. An older gateway sends none.
+        "holder": body.get("holder").and_then(Value::as_bool) == Some(true),
         "included": !body.get("access").is_some_and(Value::is_null) || !packs.is_empty(),
         "fiveHour": limits.and_then(|l| l.get("fiveHour")),
         "weekly": limits.and_then(|l| l.get("weekly")),
@@ -426,6 +458,9 @@ mod tests {
         assert_eq!(plain["event"], Value::Null);
         assert_eq!(plain["bank"], json!([]));
         assert_eq!(plain["requestsToday"], Value::Null);
+        assert_eq!(plain["holder"], false, "an old server sends no holder flag");
+        let holder = account_json(&json!({"plan": "free", "access": null, "holder": true}));
+        assert_eq!(holder["holder"], true);
     }
 
     #[test]

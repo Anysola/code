@@ -294,6 +294,8 @@ export type Account =
   | {
       expired: false
       plan: string | null
+      /** Signed in with a pack's code alone: no Anysola account behind it. False from an older gateway. */
+      holder: boolean
       included: boolean
       fiveHour: Window | null
       weekly: Window | null
@@ -951,6 +953,10 @@ export type Bridge = {
   loginStart(): Promise<{ url: string; code: string }>
   loginWait(): Promise<{ signedIn: boolean }>
   loginCancel(): Promise<void>
+  /** Signs in with a Code pack's code alone (the shell trims and lowercases it); rejects with the reason in words (unknown, paused or expired code, too many tries, offline). `fresh`: this call claimed the code. */
+  packLogin(code: string): Promise<{ signedIn: boolean; fresh: boolean }>
+  /** Adds another code to the signed-in holder; rejects with the reason in words. `already`: it was this holder's. The new pack shows on the next `account`. */
+  packAdd(code: string): Promise<{ already: boolean }>
   sessions(): Promise<SessionRow[]>
   /** One root session by id, listed or not (`sessions` holds the latest 200); null when it is
    * gone or a subagent's. */
@@ -1240,6 +1246,8 @@ function tauriBridge(): Bridge {
     loginStart: () => invoke("login_start"),
     loginWait: () => invoke("login_wait"),
     loginCancel: () => invoke("login_cancel"),
+    packLogin: (code) => invoke("pack_login", { code }),
+    packAdd: (code) => invoke("pack_add", { code }),
     sessions: () => invoke("sessions"),
     openSession: (directory, sessionId) => invoke("open_session", { directory, sessionId }),
     transcript: (directory, sessionId) => invoke("transcript", { directory, sessionId }),

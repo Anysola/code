@@ -36,6 +36,6 @@ It is the same agent as the Anysola Code desktop app, with VS Code's own UI: onl
 
 - VS Code 1.106 or newer, with the workspace trusted.
 - Windows x64, Linux x64 or Linux arm64.
-- An Anysola account with a Pro or Team plan, or a Code pack (Anysola Code does not run on a free account without one).
+- An Anysola account with a Pro or Team plan, or a Code pack (its code alone signs in, no account). Anysola Code does not run on a free account without a pack.
 
 More at [www.anysola.com](https://www.anysola.com). Source: [github.com/Anysola/code](https://github.com/Anysola/code) (MIT).

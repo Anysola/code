@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { formatTokens, leftLine, isPackOnly, modelNames, packLow, packPercent, packsNoun, planLine, planName, tokensLeft, withPackUse } from "../src/tokens.ts"
+import { formatTokens, leftLine, isPackOnly, limitsView, normalizeCode, modelNames, packLow, packPercent, packsNoun, planLine, planName, tokensLeft, withPackUse } from "../src/tokens.ts"
 
 test("formatTokens follows the account's K/M/B rule", () => {
   assert.equal(formatTokens(500_000_000), "500M")
@@ -119,4 +119,22 @@ test("a pack-only account is a free plan with at least one pack, used up or not"
   assert.equal(isPackOnly({ plan: "free", packs: [spent] }) && limitsView({ plan: "free", packs: [spent] }).needsPack, true)
   assert.equal(isPackOnly({ plan: "free", packs: [] }), false)
   assert.equal(GIFT_URL, "https://code.anysola.com/")
+})
+
+test("a code holder is pack-only with a pack or without, and reads as a Code pack", () => {
+  const spent = [{ id: "p", models: [], tokens: 100, usedTokens: 100, expiresAt: null }]
+  const holder = { plan: "free", packs: spent, holder: true }
+  assert.equal(isPackOnly(holder), true)
+  assert.equal(isPackOnly({ plan: "free", packs: [], holder: true }), true, "a holder whose packs ended is still a holder")
+  assert.equal(planName(holder), "Code pack", "also when the pack is used up")
+  assert.equal(planLine({ plan: "free", packs: [], holder: true }), "Code pack")
+  assert.equal(limitsView(holder).windows, false)
+  assert.equal(limitsView(holder).needsPack, true)
+  // An account without the flag (an older gateway) reads as it always did.
+  assert.equal(isPackOnly({ plan: "pro", packs: spent }), false)
+  assert.equal(planName({ plan: "free", packs: spent }), "Free")
+})
+
+test("a typed code is trimmed and lower case", () => {
+  assert.equal(normalizeCode("  ABC-12345678\n"), "abc-12345678")
 })

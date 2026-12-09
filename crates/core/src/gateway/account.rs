@@ -14,6 +14,8 @@ use crate::version::VERSION;
 pub struct Reply {
     pub status: u16,
     pub body: Value,
+    /// `retry-after` in seconds, when the server sent one.
+    pub retry_after: Option<u64>,
 }
 
 impl Reply {
@@ -40,6 +42,68 @@ impl Reply {
             .or_else(|| code.clone())
             .unwrap_or_else(|| format!("HTTP {}", self.status));
         (code, message)
+    }
+}
+
+/// A signed-in pack code: the credential to store, and whether this call claimed the code.
+#[derive(Debug, Clone)]
+pub struct PackLogin {
+    pub credential: Value,
+    pub fresh: bool,
+}
+
+/// This computer's name, as the server lists the device.
+pub fn device_name() -> String {
+    gethostname::gethostname().to_string_lossy().into_owned()
+}
+
+/// A pack code as the server expects it: trimmed, lower case.
+pub fn normalize_code(code: &str) -> String {
+    code.trim().to_lowercase()
+}
+
+/// The window's text for a failed `/pack/login` or `/pack/add`: the server's own message where
+/// it sent one (the codes never appear in it), else a plain default for its error code.
+fn pack_error(reply: &Reply) -> String {
+    let message = reply
+        .body
+        .get("message")
+        .and_then(Value::as_str)
+        .filter(|m| !m.is_empty());
+    let (code, _) = reply.error();
+    let code = code.as_deref().unwrap_or(match reply.status {
+        404 => "not_found",
+        409 => "paused",
+        410 => "expired",
+        429 => "rate_limited",
+        _ => "",
+    });
+    let say = |default: &str| message.unwrap_or(default).to_string();
+    match code {
+        "not_found" => say("That code doesn’t open Anysola Code. Check it and try again."),
+        "paused" => say("This code is paused right now. Try again later."),
+        "expired" => say("This code has expired."),
+        "used" => say("That code is already in use."),
+        "terms_required" => say("Agree to the Terms and Privacy Policy to continue."),
+        "account" => say("Redeem this code at https://code.anysola.com/."),
+        "rate_limited" => match reply.retry_after {
+            Some(seconds) => format!("Too many attempts. Try again in {}.", wait(seconds)),
+            None => say("Too many attempts. Try again later."),
+        },
+        _ if reply.status >= 500 || code == "unavailable" => {
+            "Couldn’t check the code right now. Try again in a moment.".into()
+        }
+        _ => message.map_or_else(|| format!("HTTP {}", reply.status), str::to_string),
+    }
+}
+
+/// A wait as people say it: "about a minute", "12 minutes", "2 hours".
+fn wait(seconds: u64) -> String {
+    let minutes = seconds.div_ceil(60);
+    match minutes {
+        0..=1 => "a minute".into(),
+        2..=89 => format!("{minutes} minutes"),
+        _ => format!("{} hours", minutes.div_ceil(60)),
     }
 }
 
@@ -77,12 +141,77 @@ impl Gateway {
         let unreachable = || format!("Cannot reach {}", self.base);
         let response = request.send().await.map_err(|_| unreachable())?;
         let status = response.status().as_u16();
+        let retry_after = response
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok());
         let text = response.text().await.map_err(|_| unreachable())?;
         let body = serde_json::from_str::<Value>(&text)
             .ok()
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({}));
-        Ok(Reply { status, body })
+        Ok(Reply {
+            status,
+            body,
+            retry_after,
+        })
+    }
+
+    /// `POST /pack/login` (no token): signs in with a Code pack's code alone. Returns the
+    /// credential value to store; the code is trimmed and lowercased, never logged or kept.
+    pub async fn pack_login(&self, code: &str, device_name: &str) -> Result<PackLogin, String> {
+        let body = json!({
+            "code": normalize_code(code),
+            "client": format!("anysola-code/{VERSION}"),
+            "deviceName": device_name,
+            "acceptTerms": true,
+        });
+        let reply = self
+            .account_call(reqwest::Method::POST, "/pack/login", Some(&body))
+            .await?;
+        if !reply.ok() {
+            return Err(pack_error(&reply));
+        }
+        Ok(PackLogin {
+            credential: credential(&reply.body, &self.base, "pack")?,
+            fresh: reply.body.get("fresh").and_then(Value::as_bool) == Some(true),
+        })
+    }
+
+    /// `POST /pack/add` (holder token): adds another code to the signed-in holder. Answers
+    /// `{ok, pack, already}`.
+    pub async fn pack_add(&self, code: &str) -> Result<Value, String> {
+        let body = json!({"code": normalize_code(code)});
+        let reply = self
+            .account_call(reqwest::Method::POST, "/pack/add", Some(&body))
+            .await?;
+        if reply.status == 401 {
+            return Err("Your sign-in has expired. Sign in again.".into());
+        }
+        if !reply.ok() {
+            return Err(pack_error(&reply));
+        }
+        Ok(reply.body)
+    }
+
+    /// Stores `credential` as the one Anysola login: the earlier one is revoked (best effort) and
+    /// removed first, so a dead one left beside it is never what the next sign-out uncovers.
+    pub async fn replace_login(
+        &self,
+        db: &crate::storage::Db,
+        credential: &Value,
+    ) -> Result<(), String> {
+        if let Some((_, old)) = db.anysola_credential().map_err(|e| e.to_string())? {
+            let _ = Gateway::with_base(self.base.clone(), Some(super::Token::Login(old)))
+                .revoke_self()
+                .await;
+        }
+        db.remove_integration_credentials("anysola")
+            .map_err(|e| e.to_string())?;
+        db.insert_anysola_login(credential)
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     /// `POST /tokens/self/revoke`; a 401 means the token is already dead, which counts as done.
@@ -99,8 +228,8 @@ impl Gateway {
 
     /// `POST /device/code` (no token).
     pub async fn start_device_login(&self) -> Result<DeviceLogin, String> {
-        let hostname = gethostname::gethostname().to_string_lossy().into_owned();
-        let body = json!({"client": format!("anysola-code/{VERSION}"), "deviceName": hostname});
+        let body =
+            json!({"client": format!("anysola-code/{VERSION}"), "deviceName": device_name()});
         let reply = self
             .account_call(reqwest::Method::POST, "/device/code", Some(&body))
             .await?;
@@ -152,7 +281,7 @@ impl Gateway {
                 .await
                 .ok();
             match reply {
-                Some(reply) if reply.ok() => return credential(&reply.body, &self.base),
+                Some(reply) if reply.ok() => return credential(&reply.body, &self.base, "device"),
                 Some(reply) if reply.status < 500 => {
                     failures = 0;
                     let (code, message) = reply.error();
@@ -181,8 +310,8 @@ impl Gateway {
     }
 }
 
-/// The stored credential of an approved device login.
-fn credential(body: &Value, api_url: &str) -> Result<Value, String> {
+/// The stored credential of an approved device or pack login.
+fn credential(body: &Value, api_url: &str, method: &str) -> Result<Value, String> {
     let token = body
         .get("access_token")
         .and_then(Value::as_str)
@@ -194,9 +323,9 @@ fn credential(body: &Value, api_url: &str) -> Result<Value, String> {
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .map(|at| at.timestamp_millis())
         .unwrap_or_else(|| crate::time::now_ms() as i64 + 365 * 24 * 60 * 60 * 1000);
-    let device = gethostname::gethostname().to_string_lossy().into_owned();
+    let device = device_name();
     Ok(json!({
-        "type": "oauth", "methodID": "device", "refresh": "", "access": token, "expires": expires,
+        "type": "oauth", "methodID": method, "refresh": "", "access": token, "expires": expires,
         "metadata": {"apiURL": api_url, "device": device}
     }))
 }
@@ -227,7 +356,11 @@ mod tests {
 
     #[test]
     fn error_texts() {
-        let reply = |status, body| Reply { status, body };
+        let reply = |status, body| Reply {
+            status,
+            body,
+            retry_after: None,
+        };
         assert_eq!(
             reply(400, json!({"error": "slow_down", "interval": 10})).error(),
             (Some("slow_down".into()), "slow_down".into())

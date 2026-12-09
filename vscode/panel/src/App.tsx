@@ -1,4 +1,6 @@
-import { command } from "./host"
+import { useRef, useState } from "react"
+
+import { command, openUrl } from "./host"
 import { Icon, Mark, Menu, MenuItem, Sep } from "./Icon"
 import { Composer } from "./Composer"
 import { FormCard, PermissionCard, QuestionCard } from "./Cards"
@@ -7,7 +9,8 @@ import { Outcome } from "./MessagesEnd"
 import { AccountPage } from "./Account"
 import { TrustCards } from "./Trust"
 import { Banner, NoticeBar, useBannered } from "./Banner"
-import { cancelSignIn, exportSession, importSession, openSession, showAccount, signIn, signOut, startNewSession, useStore } from "./store"
+import { cancelSignIn, exportSession, importSession, openSession, packSignIn, showAccount, signIn, signOut, startNewSession, useStore } from "./store"
+import { CODE_PLACEHOLDER, PRIVACY_URL, TERMS_URL } from "../../../desktop/src/tokens"
 import { ago } from "./util"
 
 const Dots = () => (
@@ -95,11 +98,63 @@ function SignIn() {
         </>
       ) : (
         <>
-          <button className="primary" disabled={!!login} onClick={() => void signIn()}>Sign in</button>
+          <CodeForm disabled={!!login} />
+          <div className="muted small">Have an Anysola subscription?</div>
+          <button className="secondary" disabled={!!login} onClick={() => void signIn()}>Sign in with Anysola</button>
           {note && <div className="muted small selectable">{note}</div>}
         </>
       )}
     </Center>
+  )
+}
+
+/** "I have a code": a pack's code alone signs in, with the Terms and Privacy Policy agreed to. */
+function CodeForm({ disabled }: { disabled: boolean }) {
+  const [code, setCode] = useState("")
+  const [agreed, setAgreed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const box = useRef<HTMLInputElement>(null)
+  const ready = code.trim() !== "" && agreed && !busy && !disabled
+  const submit = () => {
+    if (!ready) return
+    setBusy(true)
+    setProblem(null)
+    void packSignIn(code).then((why) => {
+      // Signed in: this page goes away, and the code with it.
+      if (why === null) return
+      setProblem(why)
+      setBusy(false)
+      box.current?.focus()
+    })
+  }
+  const link = (url: string) => () => void openUrl(url).catch(() => undefined)
+  return (
+    <form className="codeform" onSubmit={(e) => { e.preventDefault(); submit() }}>
+      <label className="muted small" htmlFor="pack-code">I have a code</label>
+      <input
+        id="pack-code"
+        ref={box}
+        className="field mono"
+        value={code}
+        onChange={(e) => { setCode(e.target.value); setProblem(null) }}
+        placeholder={CODE_PLACEHOLDER}
+        autoFocus
+        autoCapitalize="none"
+        autoComplete="off"
+        spellCheck={false}
+        aria-invalid={problem !== null}
+        disabled={disabled}
+      />
+      {problem && <div className="line problem" role="alert"><Icon name="warning" /><span className="selectable">{problem}</span></div>}
+      <label className="option terms">
+        <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} disabled={disabled} />
+        <span className="small">
+          I agree to the <button type="button" className="link" onClick={link(TERMS_URL)}>Terms</button> and <button type="button" className="link" onClick={link(PRIVACY_URL)}>Privacy Policy</button>
+        </span>
+      </label>
+      <button type="submit" className="primary" disabled={!ready}>{busy ? "Checking…" : "Continue"}</button>
+    </form>
   )
 }
 

@@ -14,6 +14,9 @@
  * back from `pending`), `form` (an MCP server's form) and `form-url` (one that opens a page),
  * `closing` (the window was closed mid-turn), `fault` (the database can't be opened), `gone`
  * (every answer finds its request no longer waiting), `images` (a message with images),
+ * `holder` / `holder-used`: signed in with a pack's code alone (`holder-used`: the pack is used up). In the sign-in
+ * screen a code starting `nfd` is refused as unknown, `pau` as paused, `exp` as expired, `rat` as too many tries; any
+ * other works. Settings > Account > Add a code takes the same codes (`use`: already in use).
  * `failed&kind=limit|offline|auth|access|model|elsewhere|declined` (a turn failed for that reason; with
  * `declined` the last message reads as not sent again), `updating`
  * (an update while a turn runs). `?fail=replyPermission,setMode,queueSteer,changes,gitStatus…` makes
@@ -423,7 +426,7 @@ const info: Info = {
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
-/** The packs the `?state=` picks (pack-only accounts, free plan with packs: `free-pack`, `free-credit-pack`, `free-pack-used`; no pack at all: `free`): `credit-pack` (a Pro plan, one pack counted in credits), `pack` (a Pro plan, windows full, one pack), `packs` (two), `pack-low` (one nearly used up), `free-pack` (a free plan with one pack: the windows are full in the data and hidden in the app), `free` (a free plan, no pack). */
+/** The packs the `?state=` picks (pack-only accounts, free plan with packs: `free-pack`, `free-credit-pack`, `free-pack-used`; no pack at all: `free`): `credit-pack` (a Pro plan, one pack counted in credits), `pack` (a Pro plan, windows full, one pack), `packs` (two), `pack-low` (one nearly used up), `free-pack` (a free plan with one pack: the windows are full in the data and hidden in the app), `free` (a free plan, no pack). A code holder (signed in with a code, no account): `holder` (one pack), `holder-used` (that pack used up). */
 function packsFor(state: string): CodePack[] {
   const pack = (id: string, models: string[], tokens: number, usedTokens: number, days: number, unit?: "credits"): CodePack => ({
     id,
@@ -433,6 +436,9 @@ function packsFor(state: string): CodePack[] {
     ...(unit ? { unit } : {}),
     expiresAt: iso(now + days * 86_400_000),
   })
+  // A code holder: `holder` has one pack, `holder-used` one that is used up.
+  if (state === "holder") return [pack("pk_1", ["claude-sonnet-5-5", "claude-haiku-5-5"], 500_000_000, 88_000_000, 30)]
+  if (state === "holder-used") return [pack("pk_1", ["claude-sonnet-5-5"], 500_000_000, 500_000_000, 30)]
   // A pack-only account (free plan) whose one pack is used up: the sidebar offers the code page only.
   if (state === "free-pack-used") return [pack("pk_1", ["claude-sonnet-5-5"], 500_000_000, 500_000_000, 7, "credits")]
   if (state === "free-pack" || state === "free-credit-pack") return [pack("pk_1", ["claude-sonnet-5-5", "claude-haiku-5-5"], 500_000_000, 88_000_000, 7, state === "free-pack" ? undefined : "credits")]
@@ -453,10 +459,11 @@ function packsFor(state: string): CodePack[] {
 }
 
 function accountFor(state: string, bank: number): Account {
-  const limited = state === "limited" || state === "crowded" || state === "pack" || state === "free-pack" || state === "free-pack-used" || state === "free-credit-pack"
+  const holder = state.startsWith("holder")
+  const limited = holder || state === "limited" || state === "crowded" || state === "pack" || state === "free-pack" || state === "free-pack-used" || state === "free-credit-pack"
   // A free account: the gateway still sends the windows (old clients read them), but no resets;
   // the app shows its packs only.
-  const free = state === "free" || state === "free-pack" || state === "free-pack-used" || state === "free-credit-pack"
+  const free = holder || state === "free" || state === "free-pack" || state === "free-pack-used" || state === "free-credit-pack"
   const packs = packsFor(state)
   const resets = [
     { id: "rst_1", expiresAt: iso(now + 9 * 86_400_000), scope: "five_hour" as const },
@@ -465,6 +472,7 @@ function accountFor(state: string, bank: number): Account {
   return {
     expired: false,
     plan: free ? "free" : "pro",
+    holder,
     included: !free || packs.length > 0,
     packs,
     fiveHour: { percent: limited ? 100 : 34, resetsAt: iso(now + (limited ? 1.2 : 2.4) * 3_600_000) },
@@ -1117,6 +1125,20 @@ export function mockBridge(): Bridge {
       : []
   let forms: FormRequest[] = state === "form" ? [form] : state === "form-url" ? [formUrl] : []
   let signedIn = state !== "signed-out"
+  /** Signed in with a code alone: from the `holder` states, or a code typed on the sign-in screen. */
+  let holder = state.startsWith("holder")
+  /** The mock's answer to a pack code, by its first three letters (as the gateway's fake does). */
+  const packCodeError = (code: string, adding: boolean): string | null => {
+    const c = code.trim().toLowerCase()
+    if (c.startsWith("nfd")) return "That code doesn’t open Anysola Code. Check it and try again."
+    if (c.startsWith("pau")) return "This code is paused right now. Try again later."
+    if (c.startsWith("exp")) return "This code has expired."
+    if (c.startsWith("rat")) return "Too many attempts. Try again in 2 minutes."
+    if (adding && c.startsWith("use")) return "That code is already in use."
+    return null
+  }
+  /** Packs a holder added in this run. */
+  const added: CodePack[] = []
   let revert: Revert | null = state === "rewound" ? rewound : null
   /** The user message a staged rewind starts at (the fixture's has none to name). */
   let revertAt: string | null = null
@@ -1886,6 +1908,21 @@ export function mockBridge(): Bridge {
     async loginCancel() {
       cancelLogin()
     },
+    async packLogin(code) {
+      await wait(delay || 500)
+      const why = packCodeError(code, false)
+      if (why) throw new Error(why)
+      signedIn = true
+      holder = true
+      return { signedIn, fresh: true }
+    },
+    async packAdd(code) {
+      await wait(delay || 500)
+      const why = packCodeError(code, true)
+      if (why) throw new Error(why)
+      added.push({ id: `pk_added_${added.length}`, models: ["claude-opus-5-5"], tokens: 1_000_000_000, usedTokens: 0, expiresAt: iso(now + 60 * 86_400_000) })
+      return { already: false }
+    },
     async sessions() {
       // A new list each read, as the core sends it.
       return state === "empty" ? [] : [...rows]
@@ -2252,7 +2289,8 @@ export function mockBridge(): Bridge {
     },
     async account() {
       if (state === "offline") throw new Error("Couldn’t reach api.anysola.com.")
-      return withPackSpent(accountFor(state, bank))
+      const a = withPackSpent(accountFor(holder && !state.startsWith("holder") ? "holder" : state, bank))
+      return holder && !a.expired ? { ...a, packs: [...a.packs, ...added] } : a
     },
     async updateCheck() {
       return state === "update" || state === "updating"
@@ -2273,6 +2311,7 @@ export function mockBridge(): Bridge {
     },
     async logout() {
       signedIn = false
+      holder = false
       return { signedIn }
     },
     async folderInfo() {

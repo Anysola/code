@@ -1330,6 +1330,8 @@ fn main() {
             account::auth_status,
             account::login_start,
             account::login_wait,
+            account::pack_login,
+            account::pack_add,
             account::login_cancel,
             account::account,
             account::logout,

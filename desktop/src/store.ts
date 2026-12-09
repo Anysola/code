@@ -10,6 +10,7 @@ import {
   getBridge,
   inTauri,
   type Account,
+  type CodePack,
   type AsideErrorKind,
   type HookEvent,
   type MemoryFiles,
@@ -51,7 +52,7 @@ import {
 } from "./bridge"
 import { getPrefs, loadPrefs, onPrefsFailure, setPref } from "./prefs"
 import { revealing } from "./reveal"
-import { withPackUse } from "./tokens"
+import { normalizeCode, withPackUse } from "./tokens"
 import { folderKey, onBeforeClose, runBeforeClose, sameFolder } from "./ui"
 
 export type { Mode }
@@ -211,6 +212,8 @@ export type State = {
   auth: "checking" | "signed-out" | "signed-in"
   login: { url: string; code: string } | null
   loginError: string | null
+  /** Counts asks to type a code in Settings > Account (the used-up notes): its row focuses on each. */
+  addCode: number
   sessions: SessionRow[]
   busy: Set<string>
   permissions: Permission[]
@@ -340,6 +343,7 @@ let state: State = {
   auth: "checking",
   login: null,
   loginError: null,
+  addCode: 0,
   sessions: [],
   busy: new Set(),
   permissions: [],
@@ -692,6 +696,40 @@ export async function signIn() {
   } catch (e) {
     set({ login: null, loginError: message(e) })
   }
+}
+
+/**
+ * Signs in with a Code pack's code alone. Resolves with why it failed (the sign-in screen shows
+ * it under the box), or null once signed in. The code is passed on and not kept.
+ */
+export async function packSignIn(code: string): Promise<string | null> {
+  set({ loginError: null })
+  try {
+    const { signedIn } = await bridge.packLogin(normalizeCode(code))
+    if (!signedIn) return "Couldn’t sign in. Try again."
+    set({ auth: "signed-in", login: null, loginError: null })
+    void loadAccount()
+    await loadSessions(true)
+    return null
+  } catch (e) {
+    return message(e)
+  }
+}
+
+/** Adds a code to the signed-in holder, then reads the account again for its new pack. */
+export async function addPackCode(code: string): Promise<{ already: boolean; pack: CodePack | null }> {
+  const known = new Set(state.account && !state.account.expired ? state.account.packs.map((p) => p.id) : [])
+  const done = await bridge.packAdd(normalizeCode(code))
+  await loadAccount()
+  const now = state.account
+  const pack = now && !now.expired ? (now.packs.find((p) => !known.has(p.id)) ?? null) : null
+  return { already: done.already, pack }
+}
+
+/** The used-up notes' "Add a code": Settings > Account, with the box ready to type in. */
+export function focusAddCode() {
+  openSettings("account")
+  set((s) => ({ addCode: s.addCode + 1 }))
 }
 
 export function cancelSignIn() {

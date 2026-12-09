@@ -400,4 +400,3 @@ export function newer(a: string, b: string) {
 export const RELEASES = "https://github.com/Anysola/code/releases"
 export const HELP = "https://www.anysola.com/help"
 export const FEEDBACK = "https://account.anysola.com/support"
-export const SIGN_UP = "https://www.anysola.com"

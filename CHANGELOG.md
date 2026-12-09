@@ -4,6 +4,12 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.9.0
+
+- **Sign in with a pack code:** a Code pack works with its code alone, no Anysola account. The sign-in screen (desktop
+  and VS Code) asks for the code and agreement to the Terms and Privacy Policy; Settings and the VS Code account
+  page add more codes, and a used-up pack offers "Add a code". Subscribers still use **Sign in with Anysola**.
+
 ## 1.8.9
 
 - **Packs and codes on their own page:** an account that runs on Code packs is sent to code.anysola.com to redeem a
