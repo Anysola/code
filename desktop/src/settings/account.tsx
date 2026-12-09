@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react"
 
 import type { Account, CodePack, Usage, Window as AccountWindow } from "../bridge"
 import { addPackCode, currentBridge, focusAddCode, loadAccount, requireSignIn, setAccount, signOut, useStore } from "../store"
-import { CODE_PLACEHOLDER, GIFT_URL, leftLine, limitsView, modelNames, isPackOnly, NEEDS_PACK, PACK_USED_UP, packLow, packPercent, planName, PLANS_URL, packsNoun, savedResets } from "../tokens"
+import { CODE_PLACEHOLDER, GIFT_URL, leftLine, limitsView, modelNames, isPackOnly, NEEDS_PACK, PACK_USED_UP, packLow, packPercent, planName, PLANS_URL, packsHint, packsNoun, savedResets, showsIncluded } from "../tokens"
 import { ago, btn, cn, resetsIn } from "../ui"
 import { input } from "./mcp"
 import { Confirm, day, Group, LinkRow, Loaded, message, Row, Section, Segmented, useLoad, Value } from "./controls"
@@ -110,8 +110,8 @@ function AddCode() {
 }
 
 /** The one link a pack-only account gets in place of the rest of Anysola. */
-function YourPacks() {
-  return <LinkRow label="Your packs" url={GIFT_URL} hint="Credits left, spend per model and new codes" />
+function YourPacks({ holder = false }: { holder?: boolean }) {
+  return <LinkRow label="Your packs" url={GIFT_URL} hint={packsHint({ holder })} />
 }
 
 // ---------------------------------------------------------------------------
@@ -130,23 +130,25 @@ export function AccountSection() {
             <Row label="Plan">
               <Value>{account ? plan(account) : "…"}</Value>
             </Row>
-            <Row label="Anysola Code">
-              {account ? (
-                account.included ? (
-                  <Value>Included</Value>
+            {(!account || showsIncluded(account)) && (
+              <Row label="Anysola Code">
+                {account ? (
+                  account.included ? (
+                    <Value>Included</Value>
+                  ) : (
+                    <span className="text-dense text-warning">Not in this plan</span>
+                  )
                 ) : (
-                  <span className="text-dense text-warning">Not in this plan</span>
-                )
-              ) : (
-                <Value>…</Value>
-              )}
-            </Row>
+                  <Value>…</Value>
+                )}
+              </Row>
+            )}
           </Group>
           <Devices />
           {account?.holder && <AddCode />}
           {account && isPackOnly(account) ? (
             <Group>
-              <YourPacks />
+              <YourPacks holder={!!account.holder} />
             </Group>
           ) : (
             <Group label="On account.anysola.com">

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { formatTokens, leftLine, isPackOnly, limitsView, normalizeCode, modelNames, packLow, packPercent, packsNoun, planLine, planName, tokensLeft, withPackUse } from "../src/tokens.ts"
+import { formatTokens, leftLine, isPackOnly, limitsView, normalizeCode, modelNames, packLow, packPercent, packsNoun, planLine, packsHint, planName, showsBilling, showsIncluded, tokensLeft, withPackUse } from "../src/tokens.ts"
 
 test("formatTokens follows the account's K/M/B rule", () => {
   assert.equal(formatTokens(500_000_000), "500M")
@@ -137,4 +137,15 @@ test("a code holder is pack-only with a pack or without, and reads as a Code pac
 
 test("a typed code is trimmed and lower case", () => {
   assert.equal(normalizeCode("  ABC-12345678\n"), "abc-12345678")
+})
+
+test("a code holder gets no Billing page, no Included row, and its own packs hint", () => {
+  assert.equal(showsBilling({ holder: true }), false)
+  assert.equal(showsBilling({ holder: false }), true)
+  assert.equal(showsBilling({}), true, "an account with a pack keeps Billing")
+  assert.equal(showsBilling(null), true, "before the account loads nothing is hidden")
+  assert.equal(showsIncluded({ holder: true }), false)
+  assert.equal(showsIncluded({}), true)
+  assert.equal(packsHint({ holder: true }), "Credits left per pack")
+  assert.equal(packsHint({}), "Credits left, spend per model and new codes")
 })

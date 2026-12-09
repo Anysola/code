@@ -171,11 +171,6 @@ function CodeForm() {
           aria-describedby={problem ? "pack-code-error" : undefined}
           className="text-dense h-10 w-full rounded-lg bg-default px-3 font-mono outline-none placeholder:font-sans placeholder:text-field-placeholder focus-visible:status-focused-field aria-invalid:bg-danger/10"
         />
-        {problem && (
-          <p id="pack-code-error" role="alert" className="text-dense px-0.5 text-danger">
-            {problem}
-          </p>
-        )}
       </div>
       <label className="text-2xs flex cursor-pointer items-start gap-2.5 px-0.5 leading-relaxed text-muted">
         <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} className="peer sr-only" />
@@ -202,6 +197,12 @@ function CodeForm() {
       <button type="submit" disabled={!ready} className={btn("primary", "md", "w-full")}>
         {busy ? "Checking…" : "Continue"}
       </button>
+      {/* Under the button, so the error appearing and clearing moves nothing the person is about to click. */}
+      {problem && (
+        <p id="pack-code-error" role="alert" className="text-dense px-0.5 text-danger">
+          {problem}
+        </p>
+      )}
     </form>
   )
 }

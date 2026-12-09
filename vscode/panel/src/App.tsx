@@ -146,7 +146,6 @@ function CodeForm({ disabled }: { disabled: boolean }) {
         aria-invalid={problem !== null}
         disabled={disabled}
       />
-      {problem && <div className="line problem" role="alert"><Icon name="warning" /><span className="selectable">{problem}</span></div>}
       <label className="option terms">
         <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} disabled={disabled} />
         <span className="small">
@@ -154,6 +153,7 @@ function CodeForm({ disabled }: { disabled: boolean }) {
         </span>
       </label>
       <button type="submit" className="primary" disabled={!ready}>{busy ? "Checking…" : "Continue"}</button>
+      {problem && <div className="line problem" role="alert"><Icon name="warning" /><span className="selectable">{problem}</span></div>}
     </form>
   )
 }

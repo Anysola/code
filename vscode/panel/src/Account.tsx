@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 
 import type { Account as AccountData, CodePack, Device, Window as AccountWindow } from "../../../desktop/src/bridge"
-import { CODE_PLACEHOLDER, GIFT_URL, leftLine, limitsView, modelNames, isPackOnly, NEEDS_PACK, PACK_USED_UP, packLow, packPercent, packsNoun, planName, PLANS_URL, savedResets } from "../../../desktop/src/tokens"
+import { CODE_PLACEHOLDER, GIFT_URL, leftLine, limitsView, modelNames, isPackOnly, NEEDS_PACK, PACK_USED_UP, packLow, packPercent, packsNoun, planName, PLANS_URL, savedResets, packsHint, showsIncluded } from "../../../desktop/src/tokens"
 import { confirm, invoke, openUrl } from "./host"
 import { NoticeBar } from "./Banner"
 import { Icon } from "./Icon"
@@ -228,7 +228,7 @@ export function AccountPage() {
                 <Row label="Plan">
                   <span>{live ? (planName(live) ?? "No plan") : "…"}</span>
                 </Row>
-                <Row label="Anysola Code">{live ? live.included ? <span>Included</span> : <span className="bad">Not in this plan</span> : <span>…</span>}</Row>
+                {(!live || showsIncluded(live)) && <Row label="Anysola Code">{live ? live.included ? <span>Included</span> : <span className="bad">Not in this plan</span> : <span>…</span>}</Row>}
               </Group>
               {view.windows && (
                 <Group title="Limits" note="Chat and Code share a 5-hour and a weekly limit.">
@@ -256,7 +256,7 @@ export function AccountPage() {
               {live && live.packs.length > 0 && <Packs packs={live.packs} free={!view.windows} />}
               {live && isPackOnly(live) && (
                 <Group title="Your packs">
-                  <Row label="Your packs" hint="Credits left, spend per model and new codes">
+                  <Row label="Your packs" hint={packsHint(live)}>
                     <button className="secondary" onClick={() => void openUrl(GIFT_URL)}>Open</button>
                   </Row>
                 </Group>

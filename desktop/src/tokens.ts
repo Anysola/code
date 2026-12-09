@@ -137,6 +137,18 @@ export const PLANS_URL = "https://www.anysola.com/pricing"
 export const GIFT_URL = "https://code.anysola.com/"
 /** What a pack-only account sees where others get {@link NEEDS_PACK}. */
 export const PACK_USED_UP = "Your Code pack is used up."
+/** The "Your packs" row's sub-label: a holder checks a code's credits there, an account also spends per model. */
+export function packsHint(account: { holder?: boolean }): string {
+  return account.holder ? "Credits left per pack" : "Credits left, spend per model and new codes"
+}
+/** Settings > Billing exists for everyone but a holder: its page would only repeat the plan and the packs link. */
+export function showsBilling(account: { holder?: boolean } | null | undefined): boolean {
+  return !account?.holder
+}
+/** The "Anysola Code: Included" row says nothing to a holder, whose only way in is the pack. */
+export function showsIncluded(account: { holder?: boolean }): boolean {
+  return !account.holder
+}
 /** The Terms and Privacy Policy a code holder agrees to when signing in. */
 export const TERMS_URL = "https://www.anysola.com/terms"
 export const PRIVACY_URL = "https://www.anysola.com/privacy"

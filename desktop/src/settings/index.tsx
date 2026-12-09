@@ -7,6 +7,7 @@ import { useEffect, useRef, type ComponentType } from "react"
 
 import { reloadPrefs } from "../prefs"
 import { closeSettings, openSettings, useStore, type SettingsSection } from "../store"
+import { showsBilling } from "../tokens"
 import { btn, cn, Kbd, TitleBar, useEscape } from "../ui"
 import { AccountSection, BillingSection, UsageSection } from "./account"
 import { AdvancedSection, CommandsSection, InstructionsSection, PermissionsSection, SkillsSection } from "./agent"
@@ -60,7 +61,11 @@ const ALL = NAV.flatMap((g) => g.items)
 
 export function Settings({ section }: { section: SettingsSection }) {
   const scroller = useRef<HTMLDivElement>(null)
-  const item = ALL.find((i) => i.id === section) ?? ALL[0]
+  const billing = useStore((s) => showsBilling(s.account && !s.account.expired ? s.account : null))
+  const hidden = (id: SettingsSection) => id === "billing" && !billing
+  const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => !hidden(i.id)) }))
+  // Billing is not there for a code holder: a direct way in lands on Account.
+  const item = ALL.find((i) => i.id === section && !hidden(i.id)) ?? ALL[0]
   const View = item.view
   useEffect(() => {
     void reloadPrefs()
@@ -89,7 +94,7 @@ export function Settings({ section }: { section: SettingsSection }) {
           </div>
         </TitleBar>
         <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pt-3 pb-3" aria-label="Settings">
-          {NAV.map((g) => (
+          {nav.map((g) => (
             <div key={g.group}>
               <div className="text-2xs flex h-7 items-center px-2 font-medium tracking-wide text-muted">{g.group}</div>
               <ul className="flex flex-col">
