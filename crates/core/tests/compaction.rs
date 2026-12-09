@@ -168,3 +168,70 @@ fn auto_compaction_at_the_ceiling() {
     assert!(first.contains("\n\n<recent-context>\n[User]: second\n</recent-context>\n"));
     assert_eq!(after["messages"].as_array().unwrap().len(), 1);
 }
+
+/// A gateway that sets `limit.compact` on the default model (Sonnet here, whose window stays
+/// 1,000,000): the first answer reports `prompt` tokens, and the second prompt is the one the
+/// trigger looks at. Returns the main requests (titles left out).
+fn with_compact_at(compact: Option<u64>, prompt: u64) -> Vec<anysola_testkit::Recorded> {
+    let gateway = FakeGateway::start(move |request, _| {
+        let model = request.json()["model"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        if request.is_title() {
+            return sse(request, "Fake title");
+        }
+        if request.body.contains("You MUST summarize") {
+            return sse(request, &summary());
+        }
+        Reply::Sse {
+            body: Stream::new()
+                .usage(json!({"input_tokens": prompt, "output_tokens": 1}))
+                .text("Answer.")
+                .finish(&model, Some(1)),
+        }
+    });
+    if let Some(compact) = compact {
+        let mut remote = anysola_testkit::default_config(&gateway.url);
+        remote["providers"]["anysola"]["models"]["claude-sonnet-5-5"]["limit"]["compact"] =
+            json!(compact);
+        gateway.set_config(remote);
+    }
+    let env = common::env(&gateway.url);
+    let dir = proj(&env.home);
+    assert_eq!(Run::default().go(&dir, "first"), Ok(Outcome::Succeeded));
+    let resume = Run {
+        resume: true,
+        ..Run::default()
+    };
+    assert_eq!(resume.go(&dir, "second"), Ok(Outcome::Succeeded));
+    gateway
+        .messages()
+        .into_iter()
+        .filter(|r| !r.is_title())
+        .collect()
+}
+
+#[test]
+fn auto_compaction_at_the_gateways_compact_limit() {
+    // 25,000 is past a 20,000 limit, far under the 850,000 ceiling: first, summary, continued.
+    // (The tool definitions alone weigh some 6,000 tokens: a limit lower than that would compact
+    // an empty session.)
+    let main = with_compact_at(Some(20_000), 25_000);
+    assert_eq!(main.len(), 3);
+    assert!(main[1].body.contains("You MUST summarize"));
+    assert!(
+        main[2].json()["messages"][0]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("<conversation-checkpoint>")
+    );
+}
+
+#[test]
+fn a_prompt_under_the_compact_limit_or_without_one_is_left_alone() {
+    // Under the limit: no summary.
+    assert_eq!(with_compact_at(Some(20_000), 5_000).len(), 2);
+    // An older gateway names no limit: 25,000 tokens is nowhere near the ceiling.
+    assert_eq!(with_compact_at(None, 25_000).len(), 2);
+}

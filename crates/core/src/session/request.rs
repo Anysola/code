@@ -52,6 +52,29 @@ fn ephemeral() -> Value {
     json!({"type": "ephemeral"})
 }
 
+/// Gives every cache breakpoint the 1-hour lifetime. Breakpoints sit only on system blocks, message
+/// blocks and the last tool; one lifetime for all of them keeps the API's rule that a longer
+/// lifetime never follows a shorter one.
+fn set_cache_ttl(body: &mut Map<String, Value>) {
+    fn mark(blocks: Option<&mut Value>) {
+        for block in blocks.and_then(Value::as_array_mut).into_iter().flatten() {
+            if let Some(Value::Object(control)) = block.get_mut("cache_control") {
+                control.insert("ttl".into(), Value::String("1h".into()));
+            }
+        }
+    }
+    mark(body.get_mut("system"));
+    mark(body.get_mut("tools"));
+    for message in body
+        .get_mut("messages")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        mark(message.get_mut("content"));
+    }
+}
+
 fn thinking(model: &Model, variant: Option<&Variant>) -> Option<Value> {
     let settings = variant.and_then(|v| v.thinking.clone());
     if !model.thinking_binding() {
@@ -261,6 +284,9 @@ pub fn build(request: Request) -> (String, Vec<(String, String)>) {
     if let Some(variant) = request.variant {
         headers.extend(variant.headers.iter().cloned());
     }
+    if request.model.cache_one_hour {
+        set_cache_ttl(&mut body);
+    }
     (crate::json::compact(&Value::Object(body)), headers)
 }
 
@@ -274,6 +300,8 @@ mod tests {
             name: id.into(),
             context: Some(1_000_000),
             output: Some(32_000),
+            compact_at: None,
+            cache_one_hour: false,
             supports_binding: None,
             supports_effort_updates: None,
             input: vec!["text".into(), "image".into()],
@@ -308,6 +336,78 @@ mod tests {
             headers[0].1,
             "interleaved-thinking-2025-05-14,thinking-binding-controls-2026-08-01"
         );
+    }
+
+    #[test]
+    fn one_hour_cache_marks_all_four_breakpoints() {
+        let mut m = model("claude-sonnet-5-5");
+        m.cache_one_hour = true;
+        fn request(m: &Model) -> Request<'_> {
+            Request {
+                model: m,
+                variant: None,
+                system: vec!["a".into(), "b".into(), "".into(), "d".into()],
+                tools: vec![ToolDefinition {
+                    name: "t".into(),
+                    description: "d".into(),
+                    input_schema: json!({"properties": {"cache_control": {}}}),
+                }],
+                messages: vec![Entry::Turn(
+                    json!({"role": "user", "content": [{"type": "text", "text": "hi"}]}),
+                )],
+                max_tokens: 32000,
+                tools_disabled: false,
+            }
+        }
+        let (body, _) = build(request(&m));
+        let five_minutes = build(request(&model("claude-sonnet-5-5"))).0;
+        // Exactly the default body with `ttl` after each `type`: same keys, same order, 4 marks
+        // (first and last system block, tail message, last tool), none inside a tool's schema.
+        assert_eq!(
+            body,
+            five_minutes.replace(
+                r#""cache_control":{"type":"ephemeral"}"#,
+                r#""cache_control":{"type":"ephemeral","ttl":"1h"}"#
+            )
+        );
+        assert_eq!(body.matches(r#""ttl":"1h""#).count(), 4);
+        assert!(!five_minutes.contains("ttl"));
+    }
+
+    #[test]
+    fn one_hour_cache_reaches_a_marked_update_and_a_tool_result_tail() {
+        let mut m = model("claude-sonnet-5-5");
+        m.cache_one_hour = true;
+        let (body, _) = build(Request {
+            model: &m,
+            variant: None,
+            system: vec!["s".into()],
+            tools: vec![],
+            messages: vec![
+                user("one"),
+                Entry::Update {
+                    text: "tail".into(),
+                    cache: true,
+                },
+            ],
+            max_tokens: 32000,
+            tools_disabled: false,
+        });
+        let body: Value = serde_json::from_str(&body).unwrap();
+        let marks: Vec<&Value> = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| m["content"].as_array().unwrap())
+            .filter_map(|b| b.get("cache_control"))
+            .collect();
+        assert!(!marks.is_empty());
+        assert!(
+            marks
+                .iter()
+                .all(|c| **c == json!({"type": "ephemeral", "ttl": "1h"}))
+        );
+        assert_eq!(body["system"][0]["cache_control"]["ttl"], "1h");
     }
 
     fn user(text: &str) -> Entry {

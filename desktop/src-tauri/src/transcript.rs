@@ -97,8 +97,8 @@ fn todos(shown: &[Entry]) -> Value {
         .unwrap_or_else(|| json!([]))
 }
 
-/// Tokens of the latest step that reported them, over the session model's context window;
-/// null while either is unknown.
+/// Tokens of the latest step that reported them, over the session model's context window (or
+/// its lower compaction point); null while either is unknown.
 fn context(core: &Core, session_id: &str, shown: &[Entry]) -> Value {
     let loaded = core.loaded();
     let model = core
@@ -120,7 +120,8 @@ fn context(core: &Core, session_id: &str, shown: &[Entry]) -> Value {
         .or_else(|| loaded.models.first().map(|m| m.id.clone()));
     let limit = model
         .and_then(|id| loaded.models.iter().find(|m| m.id == id))
-        .and_then(|m| m.context)
+        // The window, or where the gateway has the session compact when that comes first.
+        .and_then(|m| m.meter_limit())
         .filter(|limit| *limit > 0);
     context_of(shown, limit)
 }

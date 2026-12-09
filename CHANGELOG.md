@@ -4,6 +4,13 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.9.1
+
+- **Long Haiku sessions compact sooner:** a Haiku session now compacts well before its prompt reaches the larger
+  price tier for long prompts, so a long chat stays in the cheaper range. The summary still keeps what it did.
+- **Sonnet and Opus keep their cache for an hour:** coming back after a break no longer pays for the whole
+  conversation again, and a long pause costs less than it did.
+
 ## 1.9.0
 
 - **Sign in with a pack code:** a Code pack works with its code alone, no Anysola account. The sign-in screen (desktop

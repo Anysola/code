@@ -127,6 +127,17 @@ pub fn ceiling(window: Option<u64>, buffer: Option<&Value>) -> Option<u64> {
     Some(window - ((window as f64 * RESERVE_SHARE).floor() as u64).max(floor))
 }
 
+/// The prompt size at which compaction starts: the window's ceiling, or the gateway's lower
+/// `limit.compact` (the prompt size under a dearer price tier). Only the trigger moves: the
+/// output room, the summary budgets and what the summary keeps stay with the window.
+pub fn compaction_point(model: &Model, buffer: Option<&Value>) -> Option<u64> {
+    let ceiling = ceiling(model.context, buffer);
+    match (ceiling, model.compact_at.filter(|c| *c > 0)) {
+        (Some(c), Some(at)) => Some(c.min(at)),
+        (c, at) => c.or(at),
+    }
+}
+
 fn summary_room(window: Option<u64>, output: u64) -> u64 {
     window.unwrap_or(0).saturating_sub(RESERVE_MIN.min(output))
 }
@@ -817,7 +828,7 @@ pub(crate) async fn compact(
     }
     let loaded = history(shared, &session.id);
     if let Trigger::Auto(estimate) = trigger {
-        let ceiling = ceiling(selection.model.context, settings.buffer.as_ref());
+        let ceiling = compaction_point(&selection.model, settings.buffer.as_ref());
         let just_compacted =
             matches!(loaded.messages.last(), Some(Message::Compaction(c)) if c.completed());
         if just_compacted || ceiling.is_none_or(|c| estimate.total() < c) {
@@ -1051,7 +1062,7 @@ pub(crate) fn precompute(
     if !settings.precompute || !settings.auto || shared.budget_spent(&session.id) {
         return;
     }
-    let Some(ceiling) = ceiling(selection.model.context, settings.buffer.as_ref()) else {
+    let Some(ceiling) = compaction_point(&selection.model, settings.buffer.as_ref()) else {
         return;
     };
     let total = estimate.total();
@@ -1354,6 +1365,40 @@ mod tests {
         assert_eq!(ceiling(Some(200_000), Some(&json!(50_000))), Some(150_000));
         assert_eq!(ceiling(Some(200_000), Some(&json!(300_000))), Some(170_000));
         assert_eq!(ceiling(None, None), None);
+    }
+
+    #[test]
+    fn the_gateways_compact_limit_only_lowers_the_trigger() {
+        let mut m = Model {
+            id: "claude-haiku-5-5".into(),
+            name: "Haiku".into(),
+            context: Some(1_000_000),
+            output: Some(32_000),
+            compact_at: None,
+            cache_one_hour: false,
+            supports_binding: None,
+            supports_effort_updates: None,
+            input: vec![],
+            note: None,
+            variants: vec![],
+        };
+        assert_eq!(compaction_point(&m, None), Some(850_000));
+        m.compact_at = Some(90_000);
+        assert_eq!(compaction_point(&m, None), Some(90_000));
+        assert_eq!(m.meter_limit(), Some(90_000));
+        // The window, and so the output room and summary budgets, are untouched.
+        assert_eq!(ceiling(m.context, None), Some(850_000));
+        assert_eq!(
+            model_cap(&m, &Settings::from_config(&Default::default())),
+            850_000
+        );
+        // A limit above the ceiling does not raise it.
+        m.compact_at = Some(2_000_000);
+        assert_eq!(compaction_point(&m, None), Some(850_000));
+        // No window: the limit alone.
+        m.context = None;
+        m.compact_at = Some(90_000);
+        assert_eq!(compaction_point(&m, None), Some(90_000));
     }
 
     #[test]

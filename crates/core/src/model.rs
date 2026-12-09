@@ -21,6 +21,12 @@ pub struct Model {
     pub name: String,
     pub context: Option<u64>,
     pub output: Option<u64>,
+    /// `limit.compact`: the prompt size the gateway asks the session to compact at, below the
+    /// window's own ceiling (a model with a dearer long-prompt price tier). Older gateways omit it.
+    pub compact_at: Option<u64>,
+    /// `cache.ttl` is `"1h"`: every cache breakpoint of this model's requests asks for the
+    /// 1-hour lifetime instead of the default 5 minutes.
+    pub cache_one_hour: bool,
     pub supports_binding: Option<bool>,
     pub supports_effort_updates: Option<bool>,
     /// Input modalities (`capabilities.input`, default text and image).
@@ -172,6 +178,8 @@ impl Model {
             name: text(&["name"]).unwrap_or(id).to_string(),
             context: number(&["limit", "context"]),
             output: number(&["limit", "output"]),
+            compact_at: number(&["limit", "compact"]).filter(|n| *n > 0),
+            cache_one_hour: text(&["cache", "ttl"]) == Some("1h"),
             supports_binding: flag("supportsThinkingBlockBinding"),
             supports_effort_updates: flag("supportsEffortUpdates"),
             input: info
@@ -192,6 +200,16 @@ impl Model {
                     String::from_utf16_lossy(&units)
                 }),
             variants,
+        }
+    }
+
+    /// The prompt size the context meter counts up to: the window, or where the gateway has the
+    /// session compact when that comes first.
+    pub fn meter_limit(&self) -> Option<u64> {
+        let window = self.context.filter(|w| *w > 0);
+        match (window, self.compact_at) {
+            (Some(w), Some(c)) => Some(w.min(c)),
+            (w, c) => w.or(c),
         }
     }
 
@@ -292,6 +310,26 @@ pub fn resolve(models: &[Model], reference: &ModelRef) -> Result<Model, ModelErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_reads_the_compact_limit_and_the_cache_ttl() {
+        let m = Model::from_config(
+            "claude-haiku-5-5",
+            &json!({"limit": {"context": 1_000_000, "output": 32_000, "compact": 90_000},
+                "cache": {"ttl": "1h"}}),
+        );
+        assert_eq!(m.compact_at, Some(90_000));
+        assert!(m.cache_one_hour);
+        assert_eq!(m.meter_limit(), Some(90_000));
+        // An older gateway names neither; a zero or another lifetime counts as none.
+        let old = Model::from_config(
+            "claude-sonnet-5-5",
+            &json!({"limit": {"context": 1_000_000, "compact": 0}, "cache": {"ttl": "5m"}}),
+        );
+        assert_eq!(old.compact_at, None);
+        assert!(!old.cache_one_hour);
+        assert_eq!(old.meter_limit(), Some(1_000_000));
+    }
 
     #[test]
     fn claude_versions() {

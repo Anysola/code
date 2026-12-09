@@ -197,12 +197,10 @@ function CodeForm() {
       <button type="submit" disabled={!ready} className={btn("primary", "md", "w-full")}>
         {busy ? "Checking…" : "Continue"}
       </button>
-      {/* Under the button, so the error appearing and clearing moves nothing the person is about to click. */}
-      {problem && (
-        <p id="pack-code-error" role="alert" className="text-dense px-0.5 text-danger">
-          {problem}
-        </p>
-      )}
+      {/* Under the button with two lines of room kept, so the error appearing and clearing moves nothing. */}
+      <p id="pack-code-error" role="alert" className="text-dense -mb-4 min-h-10 px-0.5 text-danger">
+        {problem}
+      </p>
     </form>
   )
 }

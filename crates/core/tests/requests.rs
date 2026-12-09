@@ -474,3 +474,51 @@ fn json_inner(text: &str) -> String {
     let quoted = serde_json::Value::from(text).to_string();
     quoted[1..quoted.len() - 1].to_string()
 }
+
+/// Every `cache_control` object in a request body (system, messages, tools).
+fn cache_marks(body: &serde_json::Value) -> Vec<serde_json::Value> {
+    let blocks = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+    let mut all = blocks(&body["system"]);
+    all.extend(blocks(&body["tools"]));
+    for message in blocks(&body["messages"]) {
+        all.extend(blocks(&message["content"]));
+    }
+    all.iter()
+        .filter_map(|block| block.get("cache_control").cloned())
+        .collect()
+}
+
+#[test]
+fn one_hour_cache_where_the_gateway_says_so() {
+    let gateway = gateway_logger(String::new());
+    let mut remote = anysola_testkit::default_config(&gateway.url);
+    // Sonnet (the session's model) asks for the hour; Haiku (the title's model) does not.
+    remote["providers"]["anysola"]["models"]["claude-sonnet-5-5"]["cache"] =
+        serde_json::json!({"ttl": "1h"});
+    gateway.set_config(remote);
+    let env = common::env(&gateway.url);
+    let dir = my_app(&env.home);
+    assert_eq!(Run::default().go(&dir, "hello"), OK);
+    let main = gateway
+        .messages()
+        .into_iter()
+        .find(|r| !r.is_title())
+        .unwrap();
+    let marks = cache_marks(&main.json());
+    assert_eq!(marks.len(), 4, "{marks:?}");
+    assert!(
+        marks
+            .iter()
+            .all(|m| *m == serde_json::json!({"type": "ephemeral", "ttl": "1h"}))
+    );
+    let title = gateway
+        .messages()
+        .into_iter()
+        .find(|r| r.is_title())
+        .unwrap();
+    assert!(
+        cache_marks(&title.json())
+            .iter()
+            .all(|m| m.get("ttl").is_none())
+    );
+}
