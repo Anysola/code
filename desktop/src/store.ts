@@ -2763,7 +2763,7 @@ function onEvent(e: CoreEvent) {
     case "usage": {
       const { type: _, ...usage } = e
       set((s) => {
-        // A request a Code pack paid: its tokens left follow at once, before the account is read again.
+        // A request a Code pack paid: its tokens (or credits) left follow at once, before the account is read again.
         const packs = s.account && !s.account.expired ? withPackUse(s.account.packs, usage.pack) : null
         return {
           usage: { ...s.usage, [id]: usage },

@@ -2,9 +2,8 @@
 import { useEffect, useState } from "react"
 
 import type { Account, CodePack, Usage, Window as AccountWindow } from "../bridge"
-import { capitalize } from "../composer"
 import { currentBridge, loadAccount, requireSignIn, setAccount, signOut, useStore } from "../store"
-import { GIFT_URL, leftLine, limitsView, modelNames, NEEDS_PACK, packLow, packPercent, PLANS_URL, savedResets } from "../tokens"
+import { GIFT_URL, leftLine, limitsView, modelNames, NEEDS_PACK, packLow, packPercent, planName, PLANS_URL, packsNoun, savedResets } from "../tokens"
 import { ago, btn, cn, resetsIn } from "../ui"
 import { Confirm, day, Group, LinkRow, Loaded, message, Row, Section, Segmented, useLoad, Value } from "./controls"
 
@@ -32,7 +31,7 @@ function Expired() {
   )
 }
 
-const plan = (a: Live) => (a.plan ? capitalize(a.plan) : "No plan")
+const plan = (a: Live) => planName(a) ?? "No plan"
 
 // ---------------------------------------------------------------------------
 // Account
@@ -214,7 +213,7 @@ function NeedsPack() {
   )
 }
 
-/** Code packs: tokens on named models until a date, outside the windows. Nothing without one. */
+/** Code packs: tokens or credits on named models until a date, outside the windows. Nothing without one. */
 function Packs({ packs, free }: { packs: CodePack[]; free: boolean }) {
   const known = useStore((s) => s.open?.info?.models)
   return (
@@ -222,8 +221,8 @@ function Packs({ packs, free }: { packs: CodePack[]; free: boolean }) {
       label="Code packs"
       note={
         free
-          ? "Tokens for Anysola Code on the models named."
-          : "Tokens for Anysola Code on the models named. Your plan’s limits are used first where they cover the model."
+          ? `${packsNoun(packs)} for Anysola Code on the models named.`
+          : `${packsNoun(packs)} for Anysola Code on the models named. Your plan’s limits are used first where they cover the model.`
       }
     >
       {packs.map((p) => {

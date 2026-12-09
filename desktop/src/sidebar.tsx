@@ -34,7 +34,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import type { CodePack, SessionRow, Window as AccountWindow } from "./bridge"
 import { askDelete, FEEDBACK, flushDeletes, HELP, RELEASES, showShortcuts, useChrome } from "./chrome"
-import { capitalize } from "./composer"
 import { exportSession, SidebarToggle } from "./header"
 import { SearchButton } from "./palette"
 import { KEYS } from "./shortcuts"
@@ -73,7 +72,7 @@ import {
   TitleBar,
   Tooltip,
 } from "./ui"
-import { formatTokens, GIFT_URL, leftLine, limitsView, NEEDS_PACK, packLow, packPercent, PLANS_URL, tokensLeft } from "./tokens"
+import { formatTokens, GIFT_URL, leftLine, limitsView, NEEDS_PACK, packLow, packPercent, planLine, PLANS_URL, tokensLeft } from "./tokens"
 import { BranchName, worktreeTrouble } from "./worktree"
 
 /** A session's folder as the window names it: the app's own folder is "No project". */
@@ -716,7 +715,7 @@ function AccountRow() {
           aria-haspopup="menu"
           className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-default/60 focus-visible:status-focused-field"
         >
-          <span className="min-w-0 flex-1 truncate">{account.plan ? `${capitalize(account.plan)} plan` : "Anysola"}</span>
+          <span className="min-w-0 flex-1 truncate">{planLine(account)}</span>
           {windows && (
             <span
               // A short window: the meters fold into this row so the session list keeps its room.
@@ -812,7 +811,7 @@ function AccountRow() {
   )
 }
 
-/** A Code pack under the windows: tokens left, and the share used. */
+/** A Code pack under the windows: what is left (tokens or credits, named in the tooltip), and the share used. */
 function PackMeter({ pack }: { pack: CodePack }) {
   const percent = packPercent(pack)
   return (

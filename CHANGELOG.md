@@ -4,6 +4,15 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.8.8
+
+- **Code packs in credits:** a Code pack the gateway counts in credits is shown as credits ("412M of 500M credits
+  left") in the sidebar, Settings and the VS Code panel; a pack counted in tokens reads as before.
+- **A pack holder isn't called Free:** a free account running on a Code pack reads "Code pack" where the plan is
+  named (sidebar, Settings, the VS Code account page), and "Free" again once the pack is used up.
+- **Windows hooks:** a job a hook starts in the background ends with the hook's run (interrupt, timeout, session
+  end) instead of staying behind.
+
 ## 1.8.7
 
 - **Saved resets:** Settings lists and counts every saved reset you hold. When the one **Use a reset** would spend

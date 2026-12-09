@@ -151,13 +151,18 @@ pub(crate) fn account_json(body: &Value) -> Value {
         .iter()
         .filter(|p| p.expires_at.is_none_or(|at| at > now))
         .map(|p| {
-            json!({
+            let mut pack = json!({
                 "id": p.id,
                 "models": p.models,
                 "tokens": p.tokens,
                 "usedTokens": p.used_tokens,
                 "expiresAt": p.expires_at.map(anysola_core::time::iso),
-            })
+            });
+            // `unit` only for credits: a token pack looks as it always did.
+            if let Some(unit) = p.unit.wire() {
+                pack["unit"] = json!(unit);
+            }
+            pack
         })
         .collect();
     let blocked = limits
@@ -455,6 +460,15 @@ mod tests {
         }));
         assert_eq!(only["included"], true);
         assert_eq!(only["packs"].as_array().unwrap().len(), 1);
+        // A credit pack carries its unit to the window; a token pack leaves it out.
+        let credits = account_json(&json!({
+            "plan": "free", "access": null,
+            "packs": [json!({"id": "cr", "models": [], "tokens": 5u64, "usedTokens": 2u64,
+                             "unit": "credits", "expiresAt": "2099-12-06T00:00:00Z"}),
+                      pack("tok", 0, "2099-12-20T00:00:00Z")]
+        }));
+        assert_eq!(credits["packs"][0]["unit"], "credits");
+        assert!(credits["packs"][1].get("unit").is_none());
     }
 
     #[test]

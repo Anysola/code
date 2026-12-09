@@ -423,13 +423,14 @@ const info: Info = {
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
-/** The packs the `?state=` picks: `pack` (a Pro plan, windows full, one pack), `packs` (two), `pack-low` (one nearly used up), `free-pack` (a free plan with one pack: the windows are full in the data and hidden in the app), `free` (a free plan, no pack). */
+/** The packs the `?state=` picks: `credit-pack` (a Pro plan, one pack counted in credits), `pack` (a Pro plan, windows full, one pack), `packs` (two), `pack-low` (one nearly used up), `free-pack` (a free plan with one pack: the windows are full in the data and hidden in the app), `free` (a free plan, no pack). */
 function packsFor(state: string): CodePack[] {
-  const pack = (id: string, models: string[], tokens: number, usedTokens: number, days: number): CodePack => ({
+  const pack = (id: string, models: string[], tokens: number, usedTokens: number, days: number, unit?: "credits"): CodePack => ({
     id,
     models,
     tokens,
     usedTokens,
+    ...(unit ? { unit } : {}),
     expiresAt: iso(now + days * 86_400_000),
   })
   if (state === "free-pack") return [pack("pk_1", ["claude-sonnet-5-5", "claude-haiku-5-5"], 500_000_000, 88_000_000, 7)]
@@ -438,6 +439,12 @@ function packsFor(state: string): CodePack[] {
     return [
       pack("pk_1", ["claude-sonnet-5-5", "claude-haiku-5-5"], 500_000_000, 312_000_000, 4),
       pack("pk_2", ["claude-opus-5-5"], 1_500_000_000, 120_000_000, 21),
+    ]
+  if (state === "credit-pack") return [pack("pk_1", ["claude-sonnet-5-5"], 500_000_000, 88_000_000, 7, "credits")]
+  if (state === "packs-mixed")
+    return [
+      pack("pk_1", ["claude-sonnet-5-5", "claude-haiku-5-5"], 500_000_000, 312_000_000, 4),
+      pack("pk_2", ["claude-opus-5-5"], 1_500_000_000, 120_000_000, 21, "credits"),
     ]
   if (state === "pack-low") return [pack("pk_1", ["claude-sonnet-5-5"], 500_000_000, 478_000_000, 2)]
   return []
@@ -1712,7 +1719,7 @@ export function mockBridge(): Bridge {
     if (pack) {
       const used = Math.min(pack.tokens + 2_000_000, pack.usedTokens + (packSpent.get(pack.id) ?? 0) + 4_000_000)
       packSpent.set(pack.id, used - pack.usedTokens)
-      emit({ type: "usage", ...usageOf(sessionId), turn: 0, pack: { id: pack.id, tokens: pack.tokens, usedTokens: used } })
+      emit({ type: "usage", ...usageOf(sessionId), turn: 0, pack: { id: pack.id, tokens: pack.tokens, usedTokens: used, ...(pack.unit ? { unit: pack.unit } : {}) } })
       return
     }
     spent.set(sessionId, { turn: 1.2, total: Math.round((was.total + 1.2) * 10) / 10, turns: was.turns + 1 })

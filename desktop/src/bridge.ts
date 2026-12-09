@@ -188,7 +188,7 @@ export type SessionUsage = {
   fiveHour: number | null
   weekly: number | null
   /** The Code pack the last model call was paid from, with its totals after it; null when the windows paid. */
-  pack: { id: string; tokens: number; usedTokens: number } | null
+  pack: { id: string; tokens: number; usedTokens: number; unit?: PackUnit } | null
 }
 
 /** The highest budget: the whole 5-hour window (core `usage::MAX_BUDGET`). */
@@ -272,11 +272,22 @@ export type Window = { percent: number; resetsAt: string | null }
 /** A saved reset; `keptBecause` is the server's reason it waits (spending it now would change nothing). */
 export type BankedReset = { id: string; expiresAt: string | null; scope: "five_hour" | "both"; keptBecause?: string }
 
+/** What a Code pack counts in: absent (or "tokens") for a token pack, "credits" for a credit pack. */
+export type PackUnit = "tokens" | "credits"
+
 /**
- * An active Code pack: a fixed number of tokens on `models` (ids) until `expiresAt`, outside the
- * windows. `usedTokens` may pass `tokens` by one request's worth.
+ * An active Code pack: a fixed amount (tokens, or credits when `unit` is "credits") on `models`
+ * (ids) until `expiresAt`, outside the windows. `tokens` is the allowance and `usedTokens` what is
+ * used, both in the pack's unit; `usedTokens` may pass `tokens` by one request's worth.
  */
-export type CodePack = { id: string; models: string[]; tokens: number; usedTokens: number; expiresAt: string | null }
+export type CodePack = {
+  id: string
+  models: string[]
+  tokens: number
+  usedTokens: number
+  unit?: PackUnit
+  expiresAt: string | null
+}
 
 export type Account =
   | { expired: true; rejected?: string | null }

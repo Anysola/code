@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 
 import type { Account as AccountData, CodePack, Device, Window as AccountWindow } from "../../../desktop/src/bridge"
-import { GIFT_URL, leftLine, limitsView, modelNames, NEEDS_PACK, packLow, packPercent, PLANS_URL, savedResets } from "../../../desktop/src/tokens"
+import { GIFT_URL, leftLine, limitsView, modelNames, NEEDS_PACK, packLow, packPercent, packsNoun, planName, PLANS_URL, savedResets } from "../../../desktop/src/tokens"
 import { confirm, invoke, openUrl } from "./host"
 import { NoticeBar } from "./Banner"
 import { Icon } from "./Icon"
@@ -12,7 +12,6 @@ import { ago, until } from "./util"
 
 type Live = Extract<AccountData, { expired: false }>
 
-const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
 const message = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : String(e))
 
@@ -64,7 +63,7 @@ function Limit({ label, w, blocking }: { label: string; w: AccountWindow | null;
 function Packs({ packs, free }: { packs: CodePack[]; free: boolean }) {
   const known = useStore((s) => s.info?.models)
   return (
-    <Group title="Code packs" note={free ? "Tokens for Anysola Code on the models named." : "Tokens for Anysola Code on the models named. Your plan's limits are used first where they cover the model."}>
+    <Group title="Code packs" note={free ? `${packsNoun(packs)} for Anysola Code on the models named.` : `${packsNoun(packs)} for Anysola Code on the models named. Your plan's limits are used first where they cover the model.`}>
       {packs.map((p) => {
         const ends = p.expiresAt ? Date.parse(p.expiresAt) : null
         const names = modelNames(p.models, known).join(", ")
@@ -178,7 +177,7 @@ export function AccountPage() {
             <>
               <Group title="Account">
                 <Row label="Plan">
-                  <span>{live ? (live.plan ? capitalize(live.plan) : "No plan") : "…"}</span>
+                  <span>{live ? (planName(live) ?? "No plan") : "…"}</span>
                 </Row>
                 <Row label="Anysola Code">{live ? live.included ? <span>Included</span> : <span className="bad">Not in this plan</span> : <span>…</span>}</Row>
               </Group>

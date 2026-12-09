@@ -1,6 +1,6 @@
-/** Token counts and Code packs as the window words them. Pure: no store, no DOM. */
+/** Token and credit counts and Code packs as the window words them. Pure: no store, no DOM. */
 
-import type { BankedReset, CodePack, ModelOption } from "./bridge"
+import type { BankedReset, CodePack, ModelOption, PackUnit } from "./bridge"
 
 /**
  * "500M", "1.5B", "750K": a token count in a few characters. The same rule as the Account web
@@ -23,14 +23,26 @@ export function formatTokens(n: number): string {
   return String(Math.max(0, Math.round(n)))
 }
 
-/** Tokens not used yet; a request may overshoot the last ones, which reads as none. */
+/** What a pack's numbers are called: "credits" for a credit pack, "tokens" for any other. */
+export function packUnit(pack: Pick<CodePack, "unit">): "credits" | "tokens" {
+  return pack.unit === "credits" ? "credits" : "tokens"
+}
+
+/** "Tokens", "Credits" or "Tokens and credits": what a list of packs holds, for a heading note. */
+export function packsNoun(packs: Pick<CodePack, "unit">[]): string {
+  const credits = packs.filter((p) => p.unit === "credits").length
+  if (credits === 0) return "Tokens"
+  return credits === packs.length ? "Credits" : "Tokens and credits"
+}
+
+/** The allowance not used yet (tokens or credits); a request may overshoot the last ones, which reads as none. */
 export function tokensLeft(pack: Pick<CodePack, "tokens" | "usedTokens">): number {
   return Math.max(0, pack.tokens - pack.usedTokens)
 }
 
-/** "412M of 500M tokens left". */
-export function leftLine(pack: Pick<CodePack, "tokens" | "usedTokens">): string {
-  return `${formatTokens(tokensLeft(pack))} of ${formatTokens(pack.tokens)} tokens left`
+/** "412M of 500M tokens left", or "... credits left" for a credit pack. */
+export function leftLine(pack: Pick<CodePack, "tokens" | "usedTokens" | "unit">): string {
+  return `${formatTokens(tokensLeft(pack))} of ${formatTokens(pack.tokens)} ${packUnit(pack)} left`
 }
 
 /** Share used, 0 to 100 (a pack with no tokens counts as used up). */
@@ -39,12 +51,12 @@ export function packPercent(pack: Pick<CodePack, "tokens" | "usedTokens">): numb
   return Math.min(100, Math.max(0, (pack.usedTokens / pack.tokens) * 100))
 }
 
-/** A pack with a tenth or less of its tokens left, or none. */
+/** A pack with a tenth or less of its allowance left, or none. */
 export function packLow(pack: Pick<CodePack, "tokens" | "usedTokens">): boolean {
   return packPercent(pack) >= 90
 }
 
-/** An active pack with tokens left: the server lets requests through on it, whatever the windows say. */
+/** An active pack with allowance left: the server lets requests through on it, whatever the windows say. */
 export function hasPackLeft(packs: CodePack[] | undefined): boolean {
   return !!packs?.some((p) => tokensLeft(p) > 0)
 }
@@ -54,20 +66,43 @@ export function modelNames(ids: string[], known: Pick<ModelOption, "id" | "name"
   return ids.map((id) => known?.find((m) => m.id === id)?.name ?? id)
 }
 
-/** A usage event's pack, taken into the account's packs: totals only go forward. */
+/** A usage event's pack, taken into the account's packs: totals only go forward, and a unit the event leaves out never downgrades a credit pack. */
 export function withPackUse(
   packs: CodePack[],
-  used: { id: string; tokens: number; usedTokens: number } | null | undefined,
+  used: { id: string; tokens: number; usedTokens: number; unit?: PackUnit } | null | undefined,
 ): CodePack[] {
   if (!used) return packs
   const at = packs.findIndex((p) => p.id === used.id)
-  if (at < 0 || packs[at].usedTokens >= used.usedTokens) return packs
-  return packs.map((p, i) => (i === at ? { ...p, usedTokens: used.usedTokens } : p))
+  if (at < 0) return packs
+  const unit = used.unit === "credits" && packs[at].unit !== "credits" ? "credits" : null
+  if (packs[at].usedTokens >= used.usedTokens && !unit) return packs
+  return packs.map((p, i) =>
+    i === at ? { ...p, usedTokens: Math.max(p.usedTokens, used.usedTokens), ...(unit ? { unit } : {}) } : p,
+  )
 }
 
 /** The `free` plan has no Code limits of its own: only a pack (from a gift) lets it in. */
 export function isFree(plan: string | null | undefined): boolean {
   return plan?.trim().toLowerCase() === "free"
+}
+
+/**
+ * The plan as the window names it: "Pro", "Team". A free account that runs on a Code pack is
+ * named for the pack ("Code pack"), since "Free" beside a paid pack reads as a mistake; with no
+ * pack left it is "Free" again. `null`: no plan known.
+ */
+export function planName(account: { plan: string | null; packs: CodePack[] }): string | null {
+  const plan = account.plan?.trim()
+  if (!plan) return null
+  if (isFree(plan) && hasPackLeft(account.packs)) return "Code pack"
+  return plan.charAt(0).toUpperCase() + plan.slice(1)
+}
+
+/** The sidebar's account line: "Pro plan", "Code pack", or the product's name when no plan is known. */
+export function planLine(account: { plan: string | null; packs: CodePack[] }): string {
+  const name = planName(account)
+  if (!name) return "Anysola"
+  return name === "Code pack" ? name : `${name} plan`
 }
 
 /**

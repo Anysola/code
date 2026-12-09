@@ -46,13 +46,43 @@ pub struct Banked {
     pub kept_because: Option<String>,
 }
 
-/// A Code pack: a fixed number of tokens on named models until `expires_at`, outside the windows.
+/// What a pack counts in. The numbers stay in `tokens` / `used_tokens` either way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PackUnit {
+    /// Raw tokens: an older pack, or a wire with no (or an unknown) `unit`.
+    #[default]
+    Tokens,
+    Credits,
+}
+
+impl PackUnit {
+    /// Lenient: only `"credits"` is credits; missing, `"tokens"` or anything else is tokens.
+    fn from_wire(value: Option<&Value>) -> PackUnit {
+        match value.and_then(Value::as_str) {
+            Some("credits") => PackUnit::Credits,
+            _ => PackUnit::Tokens,
+        }
+    }
+
+    /// The `unit` the shells get: `Some("credits")` for credits, `None` (the field is left out)
+    /// for tokens, as an older gateway sends it.
+    pub fn wire(self) -> Option<&'static str> {
+        match self {
+            PackUnit::Tokens => None,
+            PackUnit::Credits => Some("credits"),
+        }
+    }
+}
+
+/// A Code pack: a fixed number of tokens (or credits, see `unit`) on named models until
+/// `expires_at`, outside the windows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pack {
     pub id: String,
     pub models: Vec<String>,
     pub tokens: u64,
     pub used_tokens: u64,
+    pub unit: PackUnit,
     pub expires_at: Option<u64>,
 }
 
@@ -96,6 +126,7 @@ pub struct PackUse {
     pub id: String,
     pub tokens: u64,
     pub used_tokens: u64,
+    pub unit: PackUnit,
 }
 
 /// A whole, non-negative token count; anything else reads as 0.
@@ -130,6 +161,7 @@ impl Pack {
                                 .unwrap_or_default(),
                             tokens: count(item.get("tokens")),
                             used_tokens: count(item.get("usedTokens")),
+                            unit: PackUnit::from_wire(item.get("unit")),
                             expires_at: item
                                 .get("expiresAt")
                                 .and_then(Value::as_str)
@@ -151,6 +183,7 @@ impl PackUse {
             id: value.get("id")?.as_str()?.to_string(),
             tokens: count(value.get("tokens")),
             used_tokens: count(value.get("usedTokens")),
+            unit: PackUnit::from_wire(value.get("unit")),
         })
     }
 }
@@ -265,6 +298,11 @@ impl Limits {
         {
             // Never backwards: an older event can arrive after a newer read.
             pack.used_tokens = pack.used_tokens.max(used.used_tokens);
+            // An event that names credits makes the pack credits; one that names nothing never
+            // turns a credit pack back into tokens.
+            if used.unit == PackUnit::Credits {
+                pack.unit = PackUnit::Credits;
+            }
         }
     }
 
@@ -426,6 +464,56 @@ mod tests {
     }
 
     #[test]
+    fn a_pack_unit_is_lenient_and_credits_stick() {
+        let limits = Limits::from_wire(&json!({
+            "fiveHour": {"percent": 0}, "weekly": {"percent": 0},
+            "packs": [
+                {"id": "c", "tokens": 100, "usedTokens": 10, "unit": "credits"},
+                {"id": "t", "tokens": 100, "usedTokens": 10, "unit": "tokens"},
+                {"id": "o", "tokens": 100, "usedTokens": 10},
+                {"id": "x", "tokens": 100, "usedTokens": 10, "unit": 7},
+                {"id": "u", "tokens": 100, "usedTokens": 10, "unit": "gems"}
+            ]
+        }))
+        .unwrap();
+        let units: Vec<(&str, PackUnit)> = limits
+            .packs
+            .iter()
+            .map(|p| (p.id.as_str(), p.unit))
+            .collect();
+        assert_eq!(
+            units,
+            [
+                ("c", PackUnit::Credits),
+                ("t", PackUnit::Tokens),
+                ("o", PackUnit::Tokens),
+                ("x", PackUnit::Tokens),
+                ("u", PackUnit::Tokens)
+            ]
+        );
+        assert_eq!(PackUnit::Credits.wire(), Some("credits"));
+        assert_eq!(PackUnit::Tokens.wire(), None);
+
+        // A usage event names the unit; one that doesn't never downgrades a credit pack.
+        let event = |pack: serde_json::Value| {
+            UsageEvent::from_wire(&json!({"fiveHourPercentUsed": 0, "pack": pack})).unwrap()
+        };
+        let credits = event(json!({"id": "c", "tokens": 100, "usedTokens": 20, "unit": "credits"}));
+        assert_eq!(credits.pack.as_ref().unwrap().unit, PackUnit::Credits);
+        let bare = event(json!({"id": "c", "tokens": 100, "usedTokens": 30}));
+        assert_eq!(bare.pack.as_ref().unwrap().unit, PackUnit::Tokens);
+        let mut limits = limits;
+        limits.apply(&bare);
+        assert_eq!(limits.packs[0].unit, PackUnit::Credits, "no downgrade");
+        assert_eq!(limits.packs[0].used_tokens, 30);
+        // An event can tell a token-typed pack it is credits (the list read was older).
+        limits.apply(&event(
+            json!({"id": "t", "tokens": 100, "usedTokens": 11, "unit": "credits"}),
+        ));
+        assert_eq!(limits.packs[1].unit, PackUnit::Credits);
+    }
+
+    #[test]
     fn a_pack_usage_event_moves_the_pack_forward_only() {
         let mut limits = Limits {
             packs: vec![Pack {
@@ -433,6 +521,7 @@ mod tests {
                 models: vec![],
                 tokens: 100,
                 used_tokens: 40,
+                unit: PackUnit::Tokens,
                 expires_at: None,
             }],
             ..Limits::default()
@@ -446,7 +535,8 @@ mod tests {
             Some(PackUse {
                 id: "p1".into(),
                 tokens: 100,
-                used_tokens: 55
+                used_tokens: 55,
+                unit: PackUnit::Tokens
             })
         );
         limits.apply(&event);

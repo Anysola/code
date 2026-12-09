@@ -455,7 +455,7 @@ export function Composer() {
           .filter((x) => x.w && x.w.percent >= 80)
           .sort((a, b) => b.w!.percent - a.w!.percent)[0]
     const low = account.packs.find((p) => tokensLeft(p) > 0 && packLow(p))
-    // A pack with tokens left pays when a window is full: the window's warning is not the news then, the pack running out is.
+    // A pack with tokens (or credits) left pays when a window is full: the window's warning is not the news then, the pack running out is.
     if (hasPackLeft(account.packs)) return low && (window || !view.windows) ? `Code pack running low: ${leftLine(low)}` : null
     if (!window) return null
     const reset = until(window.w!.resetsAt)
