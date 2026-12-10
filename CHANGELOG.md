@@ -4,6 +4,12 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.10.0
+
+- **Code runs on a Pro or Team plan:** Code packs and signing in with a pack code are gone. The sign-in screen
+  (desktop and VS Code) signs in with your Anysola account only, and a Free account sees a link to the plans instead
+  of a pack offer.
+
 ## 1.9.2
 
 - **Thinking shows as it starts:** the status says "Thinking" the moment the model starts to reason, instead of
