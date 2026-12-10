@@ -1624,6 +1624,7 @@ function StatusLine({ open, waiting, streaming }: { open: Open; waiting: boolean
   const last = open.items[open.items.length - 1]
   const named = last?.kind === "tool" && (last.status === "running" || last.status === "streaming") && !last.child
   const now = named ? null : doingNow
+  const thinking = open.live.some((l) => l.kind === "reasoning")
   if (waiting) return null
   if (open.stopping && (status.kind === "working" || status.kind === "retrying"))
     return (
@@ -1634,12 +1635,12 @@ function StatusLine({ open, waiting, streaming }: { open: Open; waiting: boolean
     )
   switch (status.kind) {
     case "working":
-      // Streaming text already shows the model at work; what a tool does still says so.
-      if (streaming && !doingNow) return null
+      // Streaming text already shows the model at work; what a tool does, or a thinking block, still says so.
+      if (streaming && !doingNow && !thinking) return null
       return (
         <div className="text-dense flex min-w-0 items-center gap-2 text-muted">
           <Spinner className="shrink-0" />
-          <span className="min-w-0 truncate">{now ?? (open.live.some((l) => l.kind === "reasoning") ? "Thinking" : "Working")}</span>
+          <span className="min-w-0 truncate">{now ?? (thinking ? "Thinking" : "Working")}</span>
           {open.started && (
             <span className="text-2xs shrink-0 text-muted/80">
               · <Elapsed since={open.started} />

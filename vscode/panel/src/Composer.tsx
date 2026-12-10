@@ -606,7 +606,7 @@ export function Composer() {
             /
           </button>
           {info && info.models.length > 0 && (
-            <Menu up title="Model and effort" className="model" openSignal={pickModelSignal} trigger={<><span className="trunc">{model?.name ?? info.model ?? "Model"}{info.variant ? ` · ${info.variant[0]!.toUpperCase()}${info.variant.slice(1)}` : ""}</span><Icon name="chevron-down" /></>}>
+            <Menu up title="Model and effort" className="model" openSignal={pickModelSignal} trigger={<><Icon name="sparkle" className="model-icon" /><span className="trunc">{model?.name ?? info.model ?? "Model"}{info.variant ? ` · ${info.variant[0]!.toUpperCase()}${info.variant.slice(1)}` : ""}</span><Icon name="chevron-down" /></>}>
               {(close) => (
                 <>
                   {info.models.map((m) => (
@@ -633,7 +633,7 @@ export function Composer() {
           <Menu up align="right" title="Mode" className="mode" trigger={<><span>{MODES.find((m) => m.id === mode)?.label}</span><Icon name="chevron-down" /></>}>
             {(close) =>
               MODES.map((m) => (
-                <MenuItem key={m.id} check={m.id === mode} hint={m.hint} right={<span className="muted small">{m.hint.split(";")[0]}</span>} onClick={() => (close(), void pickMode(m.id))}>
+                <MenuItem key={m.id} check={m.id === mode} sub={m.hint} onClick={() => (close(), void pickMode(m.id))}>
                   {m.label}
                 </MenuItem>
               ))

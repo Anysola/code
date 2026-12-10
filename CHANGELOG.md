@@ -4,6 +4,14 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.9.2
+
+- **Thinking shows as it starts:** the status says "Thinking" the moment the model starts to reason, instead of
+  "Working" until its summary arrives (desktop and VS Code).
+- **VS Code panel fits narrow side bars:** the mode menu stays inside the panel and shows each mode's full
+  description; in a very narrow panel the model picker becomes an icon, the `/` button and the context number step
+  aside, and long menu rows wrap instead of being cut.
+
 ## 1.9.1
 
 - **Long Haiku sessions compact sooner:** a Haiku session now compacts well before its prompt reaches the larger

@@ -77,6 +77,13 @@ button:disabled { cursor: default; opacity: 0.5; }
 .menu-item:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .menu-mark { width: 16px; flex: none; text-align: center; }
 .menu-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-item:has(.menu-text.two) { align-items: flex-start; padding-top: 4px; padding-bottom: 4px; }
+.menu-item:has(.menu-text.two) .menu-mark { margin-top: 1px; }
+/* In a very narrow panel a long menu row wraps instead of being cut. */
+@media (max-width: 260px) { .menu-text { white-space: normal; } }
+.menu-text.two { display: flex; flex-direction: column; gap: 1px; white-space: normal; overflow: visible; text-align: left; }
+.menu-sub { font-size: 0.88em; line-height: 1.35; color: var(--vscode-descriptionForeground); }
+.menu-item:hover .menu-sub, .menu-item:focus-visible .menu-sub { color: inherit; opacity: 0.85; }
 .menu-right { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-sep { height: 1px; margin: 4px 0; background: var(--vscode-menu-separatorBackground, var(--vscode-widget-border)); }
 .menu-empty { padding: 6px 8px; color: var(--vscode-descriptionForeground); }
@@ -174,8 +181,22 @@ button:disabled { cursor: default; opacity: 0.5; }
 .chip-x { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; border-radius: 3px; flex: none; }
 .chip-x:hover { background: var(--vscode-toolbar-hoverBackground); }
 .compose-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+/* Composer menus open inside the message box's edges, whatever the panel's width (the box is their containing block). */
+.compose-row .menu { position: static; }
+.compose-row .menu.plus { flex: none; }
+.compose-row .menu-list { max-width: 100%; min-width: min(200px, 100%); }
+.compose-row .menu-list.up { bottom: calc(100% + 2px); }
+.compose-row .menu-list.left { left: 0; }
+.compose-row .menu-list.right { right: 0; }
+.compose-row .menu.mode .menu-list { width: 300px; }
 .compose-row .menu-trigger { color: var(--vscode-descriptionForeground); font-size: 0.92em; }
-.compose-row .menu.model { min-width: 0; flex: 0 1 auto; }
+.compose-row .menu.model { min-width: 34px; flex: 0 1 auto; }
+.compose-row .model-icon { display: none; }
+/* Too narrow for a readable model name: an icon stands for it (the button's tooltip names the picker). */
+@container composer (max-width: 300px) { .compose-row .menu.model .trunc { display: none; } .compose-row .model-icon { display: inline-block; } }
+.compose-box { container: composer / inline-size; }
+/* A very narrow panel drops the / button (typing / opens the same list) and the context number (past 80 % the compact icon stays, its tooltip keeps the number). */
+@container composer (max-width: 240px) { .compose-row .icon-button.slash, .compose-row span.meter-ctx, .compose-row .meter-pct { display: none; } }
 .send { width: 28px; height: 28px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; background: var(--vscode-button-background); color: var(--vscode-button-foreground); margin-left: 4px; }
 .send .codicon { font-size: 16px; line-height: 1; }
 .send:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
@@ -201,7 +222,6 @@ button:disabled { cursor: default; opacity: 0.5; }
 
 .chip.ctx { cursor: pointer; margin-bottom: 2px; padding: 0 6px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
 .chip.ctx:hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-badge-background)); }
-.compose-row .menu.model { min-width: 0; }
 
 .chip.held { background: transparent; color: var(--vscode-descriptionForeground); border: 1px dashed var(--vscode-widget-border, var(--vscode-input-border, currentColor)); }
 .chip-add { color: var(--vscode-textLink-foreground); padding: 0 2px; }

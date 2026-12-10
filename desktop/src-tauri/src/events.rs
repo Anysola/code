@@ -24,6 +24,15 @@ pub fn to_json(event: &Event, directory: &str) -> Option<Value> {
             text,
         } => json!({"type": "reasoning", "sessionId": session_id, "messageId": message_id,
                     "ordinal": ordinal, "text": text}),
+        // A thinking block says so as it opens: its summary may come late and in one piece, and
+        // until then the window would only say "Working". Same key as the block's deltas.
+        Event::ReasoningStarted {
+            session_id,
+            message_id,
+            ordinal,
+            ..
+        } => json!({"type": "reasoning", "sessionId": session_id, "messageId": message_id,
+                    "ordinal": ordinal, "text": ""}),
         Event::ToolInputStarted { session_id, .. }
         | Event::ToolCalled { session_id, .. }
         | Event::ToolSucceeded { session_id, .. }
@@ -307,6 +316,20 @@ mod tests {
             unsent,
         };
         to_json(&event, "/p").unwrap()
+    }
+
+    #[test]
+    fn a_thinking_block_shows_as_it_opens() {
+        let started = Event::ReasoningStarted {
+            session_id: "ses_1".into(),
+            message_id: "msg_1".into(),
+            event_id: "evt_1".into(),
+            ordinal: 0,
+        };
+        assert_eq!(
+            to_json(&started, "/p").unwrap(),
+            json!({"type": "reasoning", "sessionId": "ses_1", "messageId": "msg_1", "ordinal": 0, "text": ""})
+        );
     }
 
     #[test]

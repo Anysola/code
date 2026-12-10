@@ -1069,7 +1069,8 @@ function viewPatch(view: View, o: Open): Partial<Open> {
     // Only the same message's stored text ends its streaming: another turn may say the same words.
     live: o.live.filter((l) => {
       const message = l.key.slice(0, l.key.lastIndexOf(":") + 1)
-      return !items.some((i) => "text" in i && i.text === l.text && i.id.startsWith(message))
+      // A thinking block that has sent no summary yet stays until its end (a `changed`).
+      return l.text === "" || !items.some((i) => "text" in i && i.text === l.text && i.id.startsWith(message))
     }),
   }
 }

@@ -106,11 +106,11 @@ export function ContextMeter({ context, busy }: { context: Context | null; busy:
   return full ? (
     <button className="meter-ctx full" disabled={busy} title={`Context ${percent}% full (${tokens}). Click to compact: the conversation is summarized to free up context.`} aria-label={`Context ${percent}% full. Compact`} onClick={() => void compact()}>
       <Icon name="fold" />
-      {percent}%
+      <span className="meter-pct">{percent}%</span>
     </button>
   ) : (
     <span className="meter-ctx" tabIndex={0} title={`Context ${percent}%: ${tokens}`} aria-label={`Context ${percent}%: ${tokens}`}>
-      {percent}%
+      <span className="meter-pct">{percent}%</span>
     </span>
   )
 }

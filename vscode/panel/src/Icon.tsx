@@ -73,6 +73,7 @@ export function MenuItem({
   icon,
   check,
   hint,
+  sub,
   right,
   onClick,
   children,
@@ -80,6 +81,8 @@ export function MenuItem({
   icon?: string
   check?: boolean
   hint?: string
+  /** A second line under the label that wraps instead of being cut (the mode menu's descriptions). */
+  sub?: ReactNode
   right?: ReactNode
   onClick: () => void
   children: ReactNode
@@ -87,7 +90,14 @@ export function MenuItem({
   return (
     <button className="menu-item" role="menuitem" title={hint} onClick={onClick}>
       <span className="menu-mark">{check ? <Icon name="check" /> : icon ? <Icon name={icon} /> : null}</span>
-      <span className="menu-text">{children}</span>
+      {sub ? (
+        <span className="menu-text two">
+          <span>{children}</span>
+          <span className="menu-sub">{sub}</span>
+        </span>
+      ) : (
+        <span className="menu-text">{children}</span>
+      )}
       {right && <span className="menu-right">{right}</span>}
     </button>
   )

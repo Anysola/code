@@ -734,7 +734,8 @@ async function refresh(sessionId: string) {
         // Only the same message's stored text ends its streaming: another turn may say the same words.
         live: c.live.filter((l) => {
           const message = l.key.slice(0, l.key.lastIndexOf(":") + 1)
-          return !view.items.some((i) => "text" in i && i.text === l.text && i.id.startsWith(message))
+          // A thinking block that has sent no summary yet stays until its end (a `changed`).
+          return l.text === "" || !view.items.some((i) => "text" in i && i.text === l.text && i.id.startsWith(message))
         }),
       }),
       sessionId
@@ -761,7 +762,8 @@ async function reconcile(sessionId: string) {
     const o = await invoke<Opened>("open_session", { directory: chat.directory, sessionId })
     if (state.chat?.sessionId !== sessionId) return
     applyOpened(o)
-    setChat((c) => ({ live: c.live.filter((l) => !o.view.items.some((i) => "text" in i && i.text === l.text)) }), sessionId)
+    // A thinking entry may have no text yet: only the block's end (a `changed`) takes it away.
+    setChat((c) => ({ live: c.live.filter((l) => l.kind === "reasoning" || !o.view.items.some((i) => "text" in i && i.text === l.text)) }), sessionId)
   } catch {
     // Events go on.
   }
