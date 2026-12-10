@@ -1,9 +1,9 @@
 /** The account's sections: Account (plan, devices), Usage (limits, resets, requests), Billing. */
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 
-import type { Account, CodePack, Usage, Window as AccountWindow } from "../bridge"
-import { addPackCode, currentBridge, focusAddCode, loadAccount, requireSignIn, setAccount, signOut, useStore } from "../store"
-import { CODE_PLACEHOLDER, GIFT_URL, leftLine, limitsView, modelNames, isPackOnly, NEEDS_PACK, PACK_USED_UP, packLow, packPercent, planName, PLANS_URL, packsHint, packsNoun, savedResets, showsIncluded } from "../tokens"
+import type { Account, Usage, Window as AccountWindow } from "../bridge"
+import { currentBridge, loadAccount, requireSignIn, setAccount, signOut, useStore } from "../store"
+import { limitsView, NEEDS_PLAN, planName, PLANS_URL, savedResets } from "../tokens"
 import { ago, btn, cn, resetsIn } from "../ui"
 import { input } from "./mcp"
 import { Confirm, day, Group, LinkRow, Loaded, message, Row, Section, Segmented, useLoad, Value } from "./controls"
@@ -34,86 +34,6 @@ function Expired() {
 
 const plan = (a: Live) => planName(a) ?? "No plan"
 
-/**
- * A code holder's way to more: a pack code typed here joins the packs this sign-in already holds.
- * The used-up notes' "Add a code" focuses the box; a code is passed on and not kept.
- */
-function AddCode() {
-  const ask = useStore((s) => s.addCode)
-  const box = useRef<HTMLInputElement>(null)
-  const [code, setCode] = useState("")
-  const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
-  const [added, setAdded] = useState<string | null>(null)
-  useEffect(() => {
-    if (ask > 0) box.current?.focus()
-  }, [ask])
-  const submit = async () => {
-    if (!code.trim() || busy) return
-    setBusy(true)
-    setProblem(null)
-    setAdded(null)
-    try {
-      const done = await addPackCode(code)
-      setAdded(done.already ? "That code is already on this sign-in." : done.pack ? `Added: ${leftLine(done.pack)}.` : "Code added.")
-      setCode("")
-    } catch (e) {
-      setProblem(message(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <Group label="Add a code" note="Another pack for this sign-in. Your packs are listed under Usage.">
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          void submit()
-        }}
-        className="flex min-h-12 flex-col gap-2 px-4 py-2.5"
-      >
-        <div className="flex items-center gap-2">
-          <input
-            ref={box}
-            value={code}
-            onChange={(e) => {
-              setCode(e.target.value)
-              setProblem(null)
-              setAdded(null)
-            }}
-            placeholder={CODE_PLACEHOLDER}
-            aria-label="Pack code"
-            aria-invalid={problem !== null}
-            autoCapitalize="none"
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-            className={cn(input, "flex-1 font-mono")}
-          />
-          <button type="submit" disabled={!code.trim() || busy} className={btn("secondary", "sm", "shrink-0")}>
-            {busy ? "Adding…" : "Add"}
-          </button>
-        </div>
-        {problem && (
-          <p role="alert" className="text-dense text-danger">
-            {problem}
-          </p>
-        )}
-        {added && (
-          <p role="status" className="text-dense text-muted">
-            {added}
-          </p>
-        )}
-      </form>
-    </Group>
-  )
-}
-
-/** The one link a pack-only account gets in place of the rest of Anysola. */
-function YourPacks({ holder = false }: { holder?: boolean }) {
-  return <LinkRow label="Your packs" url={GIFT_URL} hint={packsHint({ holder })} />
-}
-
 // ---------------------------------------------------------------------------
 // Account
 // ---------------------------------------------------------------------------
@@ -130,52 +50,30 @@ export function AccountSection() {
             <Row label="Plan">
               <Value>{account ? plan(account) : "…"}</Value>
             </Row>
-            {(!account || showsIncluded(account)) && (
-              <Row label="Anysola Code">
-                {account ? (
-                  account.included ? (
-                    <Value>Included</Value>
-                  ) : (
-                    <span className="text-dense text-warning">Not in this plan</span>
-                  )
+            <Row label="Anysola Code">
+              {account ? (
+                account.included ? (
+                  <Value>Included</Value>
                 ) : (
-                  <Value>…</Value>
-                )}
-              </Row>
-            )}
+                  <span className="text-dense text-warning">Not in this plan</span>
+                )
+              ) : (
+                <Value>…</Value>
+              )}
+            </Row>
           </Group>
           <Devices />
-          {account?.holder && <AddCode />}
-          {account && isPackOnly(account) ? (
-            <Group>
-              <YourPacks holder={!!account.holder} />
-            </Group>
-          ) : (
-            <Group label="On account.anysola.com">
-              <LinkRow label="Manage account" url="https://account.anysola.com/" />
-              <LinkRow label="Security" url="https://account.anysola.com/security" />
-              <LinkRow label="Connected apps" url="https://account.anysola.com/apps" />
-            </Group>
-          )}
+          <Group label="On account.anysola.com">
+            <LinkRow label="Manage account" url="https://account.anysola.com/" />
+            <LinkRow label="Security" url="https://account.anysola.com/security" />
+            <LinkRow label="Connected apps" url="https://account.anysola.com/apps" />
+          </Group>
           <Group>
-            {account?.holder ? (
-              <Row label="Sign out" hint="Your sessions stay on this computer">
-                <Confirm
-                  label="Sign out"
-                  variant="secondary"
-                  danger={false}
-                  question="Keep your code: you need it to sign in again."
-                  action="Sign out"
-                  run={() => signOut()}
-                />
-              </Row>
-            ) : (
-              <Row label="Sign out" hint="Your sessions stay on this computer">
-                <button onClick={() => void signOut()} className={btn("secondary", "sm")}>
-                  Sign out
-                </button>
-              </Row>
-            )}
+            <Row label="Sign out" hint="Your sessions stay on this computer">
+              <button onClick={() => void signOut()} className={btn("secondary", "sm")}>
+                Sign out
+              </button>
+            </Row>
           </Group>
         </>
       )}
@@ -238,7 +136,7 @@ function Devices() {
 export function UsageSection() {
   const account = useAccount()
   // Until the account is read there is nothing to hide: the windows show their empty rows.
-  const view = account && account !== "expired" ? limitsView(account) : { windows: true, resets: true, event: true, needsPack: false }
+  const view = account && account !== "expired" ? limitsView(account) : { windows: true, resets: true, event: true, needsPlan: false }
   return (
     <Section title="Usage">
       {account === "expired" ? (
@@ -246,8 +144,7 @@ export function UsageSection() {
       ) : (
         <>
           {view.windows && <Limits account={account} />}
-          {view.needsPack && <NeedsPack packOnly={!!account && isPackOnly(account)} holder={!!account?.holder} />}
-          {account && account.packs.length > 0 && <Packs packs={account.packs} free={!view.windows} />}
+          {view.needsPlan && <NeedsPlan />}
           {view.event && account?.event && <Promotion event={account.event} />}
           {view.resets && account && <Bank account={account} />}
           <Requests />
@@ -306,68 +203,11 @@ function Meter({ label, window: w, blocking }: { label: string; window: AccountW
   )
 }
 
-/** A free account with no pack to spend: what runs Code for it, and where to get one. */
-function NeedsPack({ packOnly, holder }: { packOnly: boolean; holder: boolean }) {
+/** A free account: Code runs on a paid plan only. */
+function NeedsPlan() {
   return (
-    <Group label="Anysola Code" note={packOnly ? PACK_USED_UP : NEEDS_PACK}>
-      {holder ? (
-        <Row label="Add a code" hint="A new pack code gets you going again">
-          <button onClick={focusAddCode} className={btn("secondary", "sm")}>
-            Add a code
-          </button>
-        </Row>
-      ) : packOnly ? (
-        <LinkRow label="Get or redeem a pack" url={GIFT_URL} />
-      ) : (
-        <>
-          <LinkRow label="See plans" url={PLANS_URL} />
-          <LinkRow label="Redeem a code" url={GIFT_URL} />
-        </>
-      )}
-    </Group>
-  )
-}
-
-/** Code packs: tokens or credits on named models until a date, outside the windows. Nothing without one. */
-function Packs({ packs, free }: { packs: CodePack[]; free: boolean }) {
-  const known = useStore((s) => s.open?.info?.models)
-  return (
-    <Group
-      label="Code packs"
-      note={
-        free
-          ? `${packsNoun(packs)} for Anysola Code on the models named.`
-          : `${packsNoun(packs)} for Anysola Code on the models named. Your plan’s limits are used first where they cover the model.`
-      }
-    >
-      {packs.map((p) => {
-        const percent = packPercent(p)
-        const low = packLow(p)
-        const label = leftLine(p)
-        const ends = p.expiresAt ? Date.parse(p.expiresAt) : null
-        const names = modelNames(p.models, known).join(", ")
-        return (
-          <Row
-            key={p.id}
-            label={label}
-            hint={[ends !== null ? `until ${day(ends)}` : "doesn’t expire", names].filter(Boolean).join(" · ")}
-          >
-            <span
-              className="block h-1 w-32 overflow-hidden rounded-full bg-default"
-              role="meter"
-              aria-label={label}
-              aria-valuenow={Math.round(percent)}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <span
-                className={cn("block h-full rounded-full", low ? "bg-warning" : "bg-foreground/70")}
-                style={{ width: `${percent}%` }}
-              />
-            </span>
-          </Row>
-        )
-      })}
+    <Group label="Anysola Code" note={NEEDS_PLAN}>
+      <LinkRow label="See plans" url={PLANS_URL} />
     </Group>
   )
 }
@@ -543,30 +383,15 @@ export function BillingSection() {
         <Expired />
       ) : (
         <>
-          {account && isPackOnly(account) ? (
-            <>
-              <Group>
-                <Row label="Plan">
-                  <Value>{plan(account)}</Value>
-                </Row>
-              </Group>
-              <Group>
-                <YourPacks />
-              </Group>
-            </>
-          ) : (
-            <>
-              <Group note="Payments happen on account.anysola.com. The app never asks for card details.">
-                <Row label="Plan" hint={account && !limitsView(account).windows ? undefined : "Chat and Code share a 5-hour and a weekly limit"}>
-                  <Value>{account ? plan(account) : "…"}</Value>
-                </Row>
-              </Group>
-              <Group>
-                <LinkRow label="Manage billing" url="https://account.anysola.com/billing" />
-                <LinkRow label="See plans" url="https://www.anysola.com/pricing" />
-              </Group>
-            </>
-          )}
+            <Group note="Payments happen on account.anysola.com. The app never asks for card details.">
+              <Row label="Plan" hint={account && !limitsView(account).windows ? undefined : "Chat and Code share a 5-hour and a weekly limit"}>
+                <Value>{account ? plan(account) : "…"}</Value>
+              </Row>
+            </Group>
+            <Group>
+              <LinkRow label="Manage billing" url="https://account.anysola.com/billing" />
+              <LinkRow label="See plans" url="https://www.anysola.com/pricing" />
+            </Group>
         </>
       )}
     </Section>

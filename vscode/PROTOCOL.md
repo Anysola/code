@@ -76,8 +76,8 @@
   lines leave in the order they were produced (the window relies on `started` before the message's parts).
 - Events the shim adds (no `payload`, sent to EVERY client, after the answer of the command that caused them, only when it
   succeeded): `{"event":"sessionsChanged"}` after `rename_session`, `delete_session` and `delete_all_sessions` (read the
-  session list again, leave a session that is gone); `{"event":"authChanged"}` after `logout`, after `login_wait` or `pack_login` answered
-  `signedIn: true`, and after `pack_add` (read `auth_status` and the account again). The extension passes both to the pages as ordinary `event` messages and
+  session list again, leave a session that is gone); `{"event":"authChanged"}` after `logout`, after `login_wait` answered
+  `signedIn: true` (read `auth_status` and the account again). The extension passes both to the pages as ordinary `event` messages and
   refreshes its Sessions view / sign-in state on them.
 - Host request (Rust needs VS Code): `{"req": 4, "kind": "<kind>", "args": {...}}`, answered by `{"re": 4, ...}`.
   Kinds (v1):

@@ -369,8 +369,6 @@ const LINKS: [string, string][] = [
 ]
 
 export function AboutSection() {
-  // Support runs through account.anysola.com: a code holder has no account there.
-  const holder = useStore((s) => !!s.account && !s.account.expired && s.account.holder)
   const load = useLoad(() => currentBridge().about(), [])
   return (
     <Section title="About">
@@ -387,7 +385,7 @@ export function AboutSection() {
         )}
       </Loaded>
       <Group>
-        {LINKS.filter(([label]) => !(holder && label === "Support")).map(([label, url]) => (
+        {LINKS.map(([label, url]) => (
           <LinkRow key={label} label={label} url={url} />
         ))}
       </Group>

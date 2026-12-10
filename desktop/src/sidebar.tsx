@@ -32,7 +32,7 @@ import {
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
-import type { CodePack, SessionRow, Window as AccountWindow } from "./bridge"
+import type { SessionRow, Window as AccountWindow } from "./bridge"
 import { askDelete, FEEDBACK, flushDeletes, HELP, RELEASES, showShortcuts, useChrome } from "./chrome"
 import { exportSession, SidebarToggle } from "./header"
 import { SearchButton } from "./palette"
@@ -45,7 +45,6 @@ import {
   newScratchSession,
   newSession,
   openSession,
-  focusAddCode,
   openSettings,
   pickFolder,
   renameSession,
@@ -73,7 +72,7 @@ import {
   TitleBar,
   Tooltip,
 } from "./ui"
-import { formatTokens, GIFT_URL, leftLine, isPackOnly, limitsView, NEEDS_PACK, PACK_USED_UP, packLow, packPercent, planLine, PLANS_URL, tokensLeft } from "./tokens"
+import { limitsView, NEEDS_PLAN, planLine, PLANS_URL } from "./tokens"
 import { BranchName, worktreeTrouble } from "./worktree"
 
 /** A session's folder as the window names it: the app's own folder is "No project". */
@@ -706,7 +705,7 @@ function AccountRow() {
   }
   const view = limitsView(account)
   const windows = view.windows && !!(account.fiveHour || account.weekly)
-  const meters = windows || account.packs.length > 0
+  const meters = windows
   return (
     <div className="px-2 pt-1 pb-3">
       <div className="relative">
@@ -753,14 +752,11 @@ function AccountRow() {
             <span className="flex-1">Help and docs</span>
             <ArrowUpRight className="size-3.5 text-muted" />
           </MenuItem>
-          {/* Feedback goes through account.anysola.com: a code holder has no account there. */}
-          {!account.holder && (
-            <MenuItem onSelect={link(FEEDBACK)}>
-              <MessageSquareText className="size-3.5 text-muted" />
-              <span className="flex-1">Send feedback</span>
-              <ArrowUpRight className="size-3.5 text-muted" />
-            </MenuItem>
-          )}
+          <MenuItem onSelect={link(FEEDBACK)}>
+            <MessageSquareText className="size-3.5 text-muted" />
+            <span className="flex-1">Send feedback</span>
+            <ArrowUpRight className="size-3.5 text-muted" />
+          </MenuItem>
           <MenuItem
             onSelect={() => {
               close()
@@ -775,52 +771,22 @@ function AccountRow() {
           <MenuItem
             onSelect={() => {
               close()
-              // A code holder confirms in Settings: the code is what signs in again.
-              if (account.holder) return openSettings("account")
               // A delete waiting behind Undo goes through before the sessions are put away.
               void flushDeletes().then(signOut)
             }}
           >
-            <LogOut className="size-3.5 text-muted" /> Sign out{account.holder ? "…" : ""}
+            <LogOut className="size-3.5 text-muted" /> Sign out
           </MenuItem>
         </Popover>
       </div>
-      {view.needsPack ? (
+      {view.needsPlan ? (
         <div className="flex flex-col gap-1.5 px-2 pt-1 pb-2 [@media(max-height:720px)]:hidden">
-          {isPackOnly(account) ? (
-            <>
-              <p className="text-dense text-muted">{PACK_USED_UP}</p>
-              <span className="flex gap-3 text-2xs">
-                {account.holder ? (
-                  <button
-                    onClick={() => {
-                      close()
-                      focusAddCode()
-                    }}
-                    className="underline underline-offset-2 hover:text-foreground"
-                  >
-                    Add a code
-                  </button>
-                ) : (
-                  <button onClick={link(GIFT_URL)} className="underline underline-offset-2 hover:text-foreground">
-                    Get or redeem a pack
-                  </button>
-                )}
-              </span>
-            </>
-          ) : (
-            <>
-              <p className="text-dense text-muted">{NEEDS_PACK}</p>
-              <span className="flex gap-3 text-2xs">
-                <button onClick={link(PLANS_URL)} className="underline underline-offset-2 hover:text-foreground">
-                  See plans
-                </button>
-                <button onClick={link(GIFT_URL)} className="underline underline-offset-2 hover:text-foreground">
-                  Redeem a code
-                </button>
-              </span>
-            </>
-          )}
+          <p className="text-dense text-muted">{NEEDS_PLAN}</p>
+          <span className="flex gap-3 text-2xs">
+            <button onClick={link(PLANS_URL)} className="underline underline-offset-2 hover:text-foreground">
+              See plans
+            </button>
+          </span>
         </div>
       ) : !account.included ? (
         <p className="text-dense px-2 pb-1 text-warning">This plan doesn’t include Anysola Code.</p>
@@ -833,31 +799,9 @@ function AccountRow() {
         >
           {view.windows && <WindowMeter label="5-hour" window={account.fiveHour} />}
           {view.windows && <WindowMeter label="Weekly" window={account.weekly} />}
-          {account.packs.map((p) => (
-            <PackMeter key={p.id} pack={p} />
-          ))}
         </button>
       )}
     </div>
-  )
-}
-
-/** A Code pack under the windows: what is left (tokens or credits, named in the tooltip), and the share used. */
-function PackMeter({ pack }: { pack: CodePack }) {
-  const percent = packPercent(pack)
-  return (
-    <span className="flex flex-col gap-1" title={leftLine(pack)}>
-      <span className="text-2xs flex justify-between text-muted">
-        <span>Code pack</span>
-        <span className="tabular-nums">{formatTokens(tokensLeft(pack))} left</span>
-      </span>
-      <span className="block h-1 overflow-hidden rounded-full bg-default">
-        <span
-          className={cn("block h-full rounded-full", packLow(pack) ? "bg-warning" : "bg-foreground/70")}
-          style={{ width: `${percent}%` }}
-        />
-      </span>
-    </span>
   )
 }
 

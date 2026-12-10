@@ -553,16 +553,13 @@ impl AppHandle {
 }
 
 /// The event every client gets after a command that changed what all windows show: the
-/// sessions' names or existence, or who is signed in or which packs they hold (PROTOCOL.md). A sign-in that was
+/// sessions' names or existence, or who is signed in (PROTOCOL.md). A sign-in that was
 /// cancelled (`signedIn: false`) changed nothing.
 fn changed_event(command: &str, reply: &Value) -> Option<&'static str> {
     match command {
         "rename_session" | "delete_session" | "delete_all_sessions" => Some("sessionsChanged"),
         "logout" => Some("authChanged"),
-        "login_wait" | "pack_login" => {
-            (reply["ok"]["signedIn"] == json!(true)).then_some("authChanged")
-        }
-        "pack_add" => Some("authChanged"),
+        "login_wait" => (reply["ok"]["signedIn"] == json!(true)).then_some("authChanged"),
         _ => None,
     }
 }
@@ -997,16 +994,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sign_ins_and_added_packs_reach_every_window() {
+    fn sign_ins_reach_every_window() {
         let signed = json!({"ok": {"signedIn": true}});
         let none = json!({"ok": {"signedIn": false}});
-        assert_eq!(changed_event("pack_login", &signed), Some("authChanged"));
-        assert_eq!(changed_event("pack_login", &none), None);
+        assert_eq!(changed_event("login_wait", &none), None);
         assert_eq!(changed_event("login_wait", &signed), Some("authChanged"));
-        assert_eq!(
-            changed_event("pack_add", &json!({"ok": {"already": false}})),
-            Some("authChanged")
-        );
         assert_eq!(changed_event("account", &signed), None);
     }
 

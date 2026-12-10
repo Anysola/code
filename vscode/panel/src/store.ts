@@ -5,7 +5,6 @@ import { useSyncExternalStore } from "react"
 
 import type {
   Account,
-  CodePack,
   AsideResult,
   Attachment,
   BackgroundCommand,
@@ -31,7 +30,6 @@ import type {
   TrustKind,
   View,
 } from "../../../desktop/src/bridge"
-import { normalizeCode, withPackUse } from "../../../desktop/src/tokens"
 import { samePath } from "../../extension/src/paths.ts"
 import { mentionOf, type DraftKind } from "./logic"
 import { confirm, hello, invoke, onAuthChanged, onContext, onCore, onDraftImages, onFocus, onHostState, onMention, onNav, onSessions, onSettings, openUrl, rememberImages, saveState, savedState, type EditorContext, type HostState, type Nav, type Settings } from "./host"
@@ -116,8 +114,6 @@ export type State = {
   offline: boolean
   /** The model picker is asked to open (counts up). */
   pickModel: number
-  /** The account page's "Add a code" box is asked to take focus (counts up). */
-  addCode: number
   notice: string | null
   palette: Palette | null
   /** The VS Code settings of `anysola.*`. */
@@ -157,7 +153,6 @@ let state: State = {
   focus: 0,
   offline: false,
   pickModel: 0,
-  addCode: 0,
   notice: null,
   palette: null,
   settings: { defaultMode: "edits", defaultModel: "", attachEditorContext: true },
@@ -583,35 +578,6 @@ export async function signIn() {
   }
 }
 
-/** Signs in with a Code pack's code alone. Resolves with why it failed (shown under the box), or null once signed in. The code is passed on and not kept. */
-export async function packSignIn(code: string): Promise<string | null> {
-  set({ authNote: null })
-  try {
-    const done = await invoke<{ signedIn: boolean }>("pack_login", { code: normalizeCode(code) })
-    if (!done.signedIn) return "Couldn't sign in. Try again."
-    fresh = true
-    await boot()
-    return null
-  } catch (e) {
-    return message(e)
-  }
-}
-
-/** Adds a code to the signed-in holder, then reads the account again for its new pack. */
-export async function addPackCode(code: string): Promise<{ already: boolean; pack: CodePack | null }> {
-  const known = new Set(state.account && !state.account.expired ? state.account.packs.map((p) => p.id) : [])
-  const done = await invoke<{ already: boolean }>("pack_add", { code: normalizeCode(code) })
-  await loadAccount()
-  const now = state.account
-  return { already: done.already, pack: now && !now.expired ? (now.packs.find((p) => !known.has(p.id)) ?? null) : null }
-}
-
-/** The used-up notes' "Add a code": the account page, with the box ready to type in. */
-export function focusAddCode() {
-  set((s) => ({ page: "account", addCode: s.addCode + 1 }))
-  void loadAccount()
-}
-
 export async function cancelSignIn() {
   set({ login: null })
   await invoke("login_cancel").catch(() => undefined)
@@ -621,14 +587,8 @@ export async function cancelSignIn() {
 export async function signOut(expired = false) {
   const chat = state.chat
   const running = busy.size > 0 || (chat && (chat.status.kind === "working" || chat.status.kind === "retrying" || chat.creating))
-  // A code holder's code is what signs in again: said before it goes, whether or not anything runs.
-  const holder = !!state.account && !state.account.expired && state.account.holder
-  if (!expired && (running || holder)) {
-    const ok = await confirm(
-      "Sign out?",
-      "Sign out",
-      [holder && "Keep your code: you need it to sign in again.", running && "Signing out stops running sessions in every VS Code window."].filter(Boolean).join(" ")
-    )
+  if (!expired && running) {
+    const ok = await confirm("Sign out?", "Sign out", "Signing out stops running sessions in every VS Code window.")
     if (!ok) return
   }
   try {
@@ -1454,10 +1414,9 @@ function onEvent(e: CoreEvent) {
       set((s) => {
         const a = s.account
         if (!a || a.expired) return {}
-        // The windows after the last model call, and the pack that paid it: shown before the account is read again.
-        const packs = withPackUse(a.packs, usage.pack)
+        // The windows after the last model call: shown before the account is read again.
         const win = (w: typeof a.fiveHour, percent: number | null) => (w && percent !== null ? { ...w, percent } : w)
-        return { account: { ...a, packs, fiveHour: win(a.fiveHour, usage.fiveHour), weekly: win(a.weekly, usage.weekly) } }
+        return { account: { ...a, fiveHour: win(a.fiveHour, usage.fiveHour), weekly: win(a.weekly, usage.weekly) } }
       })
       return
     }

@@ -24,8 +24,6 @@ export const PAGE_INVOKES: ReadonlySet<string> = new Set([
   "message_images",
   "open_in_editor",
   "open_session",
-  "pack_add",
-  "pack_login",
   "palette",
   "project_files",
   "prompt",

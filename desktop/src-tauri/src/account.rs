@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use anysola_core::gateway::account::{Method, device_name};
-use anysola_core::gateway::limits::{Banked, Limits, Pack};
+use anysola_core::gateway::account::Method;
+use anysola_core::gateway::limits::{Banked, Limits};
 
 use anysola_core::gateway::{Gateway, Token, env_token};
 use serde_json::{Value, json};
@@ -86,40 +86,6 @@ pub async fn login_wait(app: State<'_, App>) -> Answer {
     Ok(json!({"signedIn": true}))
 }
 
-/// Signs in with a Code pack's code alone. The code is never logged or kept: it goes to the
-/// gateway once and the answer's token is what is stored.
-#[tauri::command]
-pub async fn pack_login(app: State<'_, App>, code: String) -> Answer {
-    // The variable wins over any stored login: signing in would change nothing.
-    if env_token().is_some() {
-        return Err(ENV_REJECTED.into());
-    }
-    let db = app.db()?;
-    let gateway = Gateway::new(None);
-    let login = gateway
-        .pack_login(&code, &device_name())
-        .await
-        .map_err(for_window)?;
-    // A login attempt that was waiting for the browser is moot now.
-    ATTEMPT.send_modify(|n| *n += 1);
-    *app.login.lock().await = None;
-    gateway.replace_login(db, &login.credential).await?;
-    app.drop_cores().await;
-    Ok(json!({"signedIn": true, "fresh": login.fresh}))
-}
-
-/// Adds another code to the signed-in holder; answers `{already}` (the window then reloads the
-/// account to show the new pack).
-#[tauri::command]
-pub async fn pack_add(app: State<'_, App>, code: String) -> Answer {
-    let (gateway, env) = gateway(&app)?.ok_or(SIGNED_OUT)?;
-    if env {
-        return Err(ENV_REJECTED.into());
-    }
-    let body = gateway.pack_add(&code).await.map_err(for_window)?;
-    Ok(json!({"already": body.get("already").and_then(Value::as_bool) == Some(true)}))
-}
-
 /// The signed-in gateway, or `None` when there is no token.
 fn gateway(app: &App) -> Result<Option<(Gateway, bool)>, String> {
     Ok(Token::resolve(app.db()?).map_err(text)?.map(|token| {
@@ -171,30 +137,6 @@ pub(crate) fn account_json(body: &Value) -> Value {
         .as_ref()
         .map(|l| l.held_at(now).into_iter().map(row).collect())
         .unwrap_or_default();
-    // Active Code packs: with the limits, or beside them. An old server sends none.
-    let now_packs = Pack::list_from_wire(
-        limits
-            .and_then(|l| l.get("packs"))
-            .or_else(|| body.get("packs")),
-    );
-    let packs: Vec<Value> = now_packs
-        .iter()
-        .filter(|p| p.expires_at.is_none_or(|at| at > now))
-        .map(|p| {
-            let mut pack = json!({
-                "id": p.id,
-                "models": p.models,
-                "tokens": p.tokens,
-                "usedTokens": p.used_tokens,
-                "expiresAt": p.expires_at.map(anysola_core::time::iso),
-            });
-            // `unit` only for credits: a token pack looks as it always did.
-            if let Some(unit) = p.unit.wire() {
-                pack["unit"] = json!(unit);
-            }
-            pack
-        })
-        .collect();
     let blocked = limits
         .and_then(|l| l.get("blockedBy"))
         .and_then(Value::as_str)
@@ -213,15 +155,12 @@ pub(crate) fn account_json(body: &Value) -> Value {
     json!({
         "expired": false,
         "plan": body.get("plan"),
-        // Signed in with a code alone: no Anysola account behind it. An older gateway sends none.
-        "holder": body.get("holder").and_then(Value::as_bool) == Some(true),
-        "included": !body.get("access").is_some_and(Value::is_null) || !packs.is_empty(),
+        "included": !body.get("access").is_some_and(Value::is_null),
         "fiveHour": limits.and_then(|l| l.get("fiveHour")),
         "weekly": limits.and_then(|l| l.get("weekly")),
         "blockedBy": blocked,
         "bank": bank,
         "held": held,
-        "packs": packs,
         "requestsToday": body.pointer("/usageToday/requests").and_then(Value::as_f64).map(|n| n as u64),
         "event": event,
     })
@@ -432,7 +371,7 @@ mod tests {
             account["event"],
             json!({"mode": "unlimited", "label": "Launch week", "until": null})
         );
-        assert_eq!(account["packs"], json!([]), "an old server sends no packs");
+        assert!(account.get("packs").is_none());
         assert_eq!(
             account["held"], account["bank"],
             "an old server sends no held list"
@@ -454,56 +393,9 @@ mod tests {
         );
         let plain = account_json(&json!({"plan": "free", "access": null, "event": null}));
         assert_eq!(plain["included"], false);
-        assert_eq!(plain["packs"], json!([]));
         assert_eq!(plain["event"], Value::Null);
         assert_eq!(plain["bank"], json!([]));
         assert_eq!(plain["requestsToday"], Value::Null);
-        assert_eq!(plain["holder"], false, "an old server sends no holder flag");
-        let holder = account_json(&json!({"plan": "free", "access": null, "holder": true}));
-        assert_eq!(holder["holder"], true);
-    }
-
-    #[test]
-    fn packs_reach_the_account_while_active() {
-        let pack = |id: &str, used: u64, expires: &str| {
-            json!({"id": id, "models": ["claude-sonnet-5-5"], "tokens": 500_000_000u64,
-                   "usedTokens": used, "expiresAt": expires})
-        };
-        let held = account_json(&json!({
-            "plan": "free", "access": "paid",
-            "limits": {"allowed": true, "blockedBy": null,
-                       "fiveHour": {"percent": 100, "resetsAt": null},
-                       "weekly": {"percent": 100, "resetsAt": null},
-                       "packs": [pack("late", 1, "2099-12-20T00:00:00Z"),
-                                 pack("soon", 88_000_000, "2099-12-06T00:00:00Z"),
-                                 pack("gone", 2, "2000-01-01T00:00:00Z")]}
-        }));
-        assert_eq!(held["blockedBy"], Value::Null);
-        assert_eq!(
-            held["packs"],
-            json!([
-                {"id": "soon", "models": ["claude-sonnet-5-5"], "tokens": 500_000_000u64,
-                 "usedTokens": 88_000_000u64, "expiresAt": "2099-12-06T00:00:00.000Z"},
-                {"id": "late", "models": ["claude-sonnet-5-5"], "tokens": 500_000_000u64,
-                 "usedTokens": 1, "expiresAt": "2099-12-20T00:00:00.000Z"}
-            ])
-        );
-        // A pack holder on a plan without Code still has it.
-        let only = account_json(&json!({
-            "plan": "free", "access": null,
-            "packs": [pack("one", 0, "2099-12-06T00:00:00Z")]
-        }));
-        assert_eq!(only["included"], true);
-        assert_eq!(only["packs"].as_array().unwrap().len(), 1);
-        // A credit pack carries its unit to the window; a token pack leaves it out.
-        let credits = account_json(&json!({
-            "plan": "free", "access": null,
-            "packs": [json!({"id": "cr", "models": [], "tokens": 5u64, "usedTokens": 2u64,
-                             "unit": "credits", "expiresAt": "2099-12-06T00:00:00Z"}),
-                      pack("tok", 0, "2099-12-20T00:00:00Z")]
-        }));
-        assert_eq!(credits["packs"][0]["unit"], "credits");
-        assert!(credits["packs"][1].get("unit").is_none());
     }
 
     #[test]

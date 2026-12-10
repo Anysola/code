@@ -1,5 +1,5 @@
 //! A fake `api.anysola.com/v1/code` on 127.0.0.1: `/config`, the account routes (`/me`,
-//! `/limits`, `/limits/redeem`, `/usage`, `/tokens`, revokes, the device flow, `/pack/login`, `/pack/add`), `/version`,
+//! `/limits`, `/limits/redeem`, `/usage`, `/tokens`, revokes, the device flow), `/version`,
 //! `/search` and scripted `/messages` streams. Every request is recorded.
 
 use std::convert::Infallible;
@@ -121,77 +121,6 @@ pub fn default_config(base: &str) -> Value {
 
 /// The token every default device login approves.
 pub const DEVICE_TOKEN: &str = "asc_FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF";
-
-/// The token a default `/pack/login` answers with.
-pub const PACK_TOKEN: &str = "asc_PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP";
-
-/// What `/pack/login` and `/pack/add` answer for a code, by its first three letters: `nfd`
-/// not found, `pau` paused, `exp` expired, `rat` rate limited (`retry-after: 120`), `use` in
-/// use elsewhere (add only), `off` Code switched off (503 `paused`), `reg` a blocked country (403
-/// `region`), `acc` a Clerk user's token (add only), `una` unavailable; any other
-/// code works.
-fn pack_reply(recorded: &Recorded, login: bool) -> Reply {
-    let body = recorded.json();
-    let code = body["code"].as_str().unwrap_or_default();
-    if login && body["acceptTerms"] != json!(true) {
-        return pack_error(400, "terms_required", "Agree to the Terms.", false);
-    }
-    match code.get(..3).unwrap_or_default() {
-        "nfd" => pack_error(
-            404,
-            "not_found",
-            "That code doesn’t open Anysola Code. Check it and try again.",
-            false,
-        ),
-        "pau" => pack_error(409, "paused", "This code is paused.", false),
-        "exp" => pack_error(410, "expired", "This code has expired.", false),
-        "rat" => pack_error(429, "rate_limited", "Slow down.", true),
-        "use" if !login => pack_error(409, "used", "That code is already in use.", false),
-        "acc" if !login => pack_error(
-            403,
-            "account",
-            "Redeem this code at https://code.anysola.com/.",
-            false,
-        ),
-        "off" => pack_error(
-            503,
-            "paused",
-            "Anysola Code is paused right now. Try again later.",
-            false,
-        ),
-        "reg" => pack_error(
-            403,
-            "region",
-            "Anysola Code is not available in your region.",
-            false,
-        ),
-        "una" => pack_error(503, "unavailable", "Down.", false),
-        _ => {
-            let pack = json!({"id": "pk1", "tokens": 500_000_000u64, "usedTokens": 0, "unit": "tokens", "models": [], "expiresAt": "2027-01-01T00:00:00Z"});
-            Reply::Json {
-                status: 200,
-                body: if login {
-                    json!({"access_token": PACK_TOKEN, "token_type": "bearer", "expires_at": "2027-11-04T00:00:00Z", "holder": true, "fresh": true, "pack": pack})
-                } else {
-                    json!({"ok": true, "pack": pack, "already": false})
-                },
-                headers: vec![("cache-control".into(), "no-store".into())],
-            }
-        }
-    }
-}
-
-fn pack_error(status: u16, error: &str, message: &str, retry: bool) -> Reply {
-    Reply::Json {
-        status,
-        body: json!({"error": error, "message": message}),
-        headers: if retry {
-            vec![("retry-after".into(), "120".into())]
-        } else {
-            Vec::new()
-        },
-    }
-}
 
 /// Pending on the first poll, approved on the second.
 fn default_poll(index: usize) -> Reply {
@@ -466,8 +395,6 @@ async fn handle(
             let poll = state.device.lock().unwrap().clone();
             poll(index)
         }
-        "/v1/code/pack/login" if recorded.method == "POST" => pack_reply(&recorded, true),
-        "/v1/code/pack/add" if recorded.method == "POST" => pack_reply(&recorded, false),
         revoke if revoke.starts_with("/v1/code/tokens/") && revoke.ends_with("/revoke") => {
             ok(json!({"revoked": true}))
         }

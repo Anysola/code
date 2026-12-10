@@ -2,8 +2,8 @@
  * The first screens: signing in, the window with no session open, and a new session before its
  * first message (what to ask, and what the mode lets the agent do).
  */
-import { Check, FolderClosed, FolderOpen, MessageSquare } from "lucide-react"
-import { useRef, useState } from "react"
+import { FolderClosed, FolderOpen, MessageSquare } from "lucide-react"
+import { useState } from "react"
 
 import { modes } from "./composer"
 import { usePrefs } from "./prefs"
@@ -13,16 +13,13 @@ import {
   fillComposer,
   newScratchSession,
   newSession,
-  openExternal,
   openLoginPage,
-  packSignIn,
   setMode,
   signIn,
   useStore,
   type Open,
 } from "./store"
-import { CODE_PLACEHOLDER, PRIVACY_URL, TERMS_URL } from "./tokens"
-import { btn, cn, folderName, Kbd, Mark, sameFolder, Spinner, TitleBar } from "./ui"
+import { btn, folderName, Kbd, Mark, sameFolder, Spinner, TitleBar } from "./ui"
 
 /** What the app is, in one line: on the sign-in screen and the empty window. */
 const WHAT =
@@ -98,110 +95,22 @@ export function SignIn() {
             </div>
           ) : (
             <div className="flex w-72 flex-col items-center gap-6">
-              <CodeForm />
-              <div className="flex flex-col items-center gap-1.5">
-                <span className="text-2xs text-muted">Have an Anysola subscription?</span>
-                <button
-                  onClick={() => {
-                    setStarting(true)
-                    void signIn().finally(() => setStarting(false))
-                  }}
-                  disabled={starting}
-                  className={btn("ghost", "sm", "text-muted")}
-                >
-                  {starting ? "Signing in…" : "Sign in with Anysola"}
-                </button>
-              </div>
+              <button
+                onClick={() => {
+                  setStarting(true)
+                  void signIn().finally(() => setStarting(false))
+                }}
+                disabled={starting}
+                className={btn("primary", "md", "w-full")}
+              >
+                {starting ? "Signing in…" : "Sign in with Anysola"}
+              </button>
               {error && <p className="text-dense max-w-sm text-center text-danger">{error}</p>}
             </div>
           )}
         </div>
       </main>
     </div>
-  )
-}
-
-/** "I have a code": a pack's code alone signs in, with the Terms and Privacy Policy agreed to. */
-function CodeForm() {
-  const [code, setCode] = useState("")
-  const [agreed, setAgreed] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
-  const box = useRef<HTMLInputElement>(null)
-  const ready = code.trim() !== "" && agreed && !busy
-  const submit = () => {
-    if (!ready) return
-    setBusy(true)
-    setProblem(null)
-    void packSignIn(code).then((why) => {
-      // Signed in: this screen goes away, and the code goes with it.
-      if (why === null) return
-      setProblem(why)
-      setBusy(false)
-      box.current?.focus()
-    })
-  }
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault()
-        submit()
-      }}
-      className="flex w-full flex-col gap-3"
-    >
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor="pack-code" className="text-2xs px-0.5 text-muted">
-          I have a code
-        </label>
-        <input
-          id="pack-code"
-          ref={box}
-          value={code}
-          onChange={(e) => {
-            setCode(e.target.value)
-            setProblem(null)
-          }}
-          placeholder={CODE_PLACEHOLDER}
-          autoFocus
-          autoCapitalize="none"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          aria-invalid={problem !== null}
-          aria-describedby={problem ? "pack-code-error" : undefined}
-          className="text-dense h-10 w-full rounded-lg bg-default px-3 font-mono outline-none placeholder:font-sans placeholder:text-field-placeholder focus-visible:status-focused-field aria-invalid:bg-danger/10"
-        />
-      </div>
-      <label className="text-2xs flex cursor-pointer items-start gap-2.5 px-0.5 leading-relaxed text-muted">
-        <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} className="peer sr-only" />
-        <span
-          aria-hidden
-          className={cn(
-            "mt-px flex size-4 shrink-0 items-center justify-center rounded-[5px] transition-colors peer-focus-visible:status-focused-field",
-            agreed ? "bg-accent text-accent-foreground" : "bg-default-hover"
-          )}
-        >
-          {agreed && <Check className="size-3" strokeWidth={3} />}
-        </span>
-        <span>
-          I agree to the{" "}
-          <button type="button" onClick={() => openExternal(TERMS_URL)} className="underline underline-offset-2 hover:text-foreground">
-            Terms
-          </button>{" "}
-          and{" "}
-          <button type="button" onClick={() => openExternal(PRIVACY_URL)} className="underline underline-offset-2 hover:text-foreground">
-            Privacy Policy
-          </button>
-        </span>
-      </label>
-      <button type="submit" disabled={!ready} className={btn("primary", "md", "w-full")}>
-        {busy ? "Checking…" : "Continue"}
-      </button>
-      {/* Under the button with two lines of room kept, so the error appearing and clearing moves nothing. */}
-      <p id="pack-code-error" role="alert" className="text-dense -mb-4 min-h-10 px-0.5 text-danger">
-        {problem}
-      </p>
-    </form>
   )
 }
 

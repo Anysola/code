@@ -187,8 +187,6 @@ export type SessionUsage = {
   budget: number | null
   fiveHour: number | null
   weekly: number | null
-  /** The Code pack the last model call was paid from, with its totals after it; null when the windows paid. */
-  pack: { id: string; tokens: number; usedTokens: number; unit?: PackUnit } | null
 }
 
 /** The highest budget: the whole 5-hour window (core `usage::MAX_BUDGET`). */
@@ -272,30 +270,11 @@ export type Window = { percent: number; resetsAt: string | null }
 /** A saved reset; `keptBecause` is the server's reason it waits (spending it now would change nothing). */
 export type BankedReset = { id: string; expiresAt: string | null; scope: "five_hour" | "both"; keptBecause?: string }
 
-/** What a Code pack counts in: absent (or "tokens") for a token pack, "credits" for a credit pack. */
-export type PackUnit = "tokens" | "credits"
-
-/**
- * An active Code pack: a fixed amount (tokens, or credits when `unit` is "credits") on `models`
- * (ids) until `expiresAt`, outside the windows. `tokens` is the allowance and `usedTokens` what is
- * used, both in the pack's unit; `usedTokens` may pass `tokens` by one request's worth.
- */
-export type CodePack = {
-  id: string
-  models: string[]
-  tokens: number
-  usedTokens: number
-  unit?: PackUnit
-  expiresAt: string | null
-}
-
 export type Account =
   | { expired: true; rejected?: string | null }
   | {
       expired: false
       plan: string | null
-      /** Signed in with a pack's code alone: no Anysola account behind it. False from an older gateway. */
-      holder: boolean
       included: boolean
       fiveHour: Window | null
       weekly: Window | null
@@ -305,8 +284,6 @@ export type Account =
       bank: BankedReset[]
       /** Every saved reset held, soonest to expire first. */
       held: BankedReset[]
-      /** Active Code packs, soonest to expire first; empty from a server without packs. */
-      packs: CodePack[]
       requestsToday: number | null
       /** A promotion an admin is running: unlimited use, or use counted at a multiplier. */
       event: { mode: "unlimited" | "multiplier"; label: string; until: string | null } | null
@@ -953,10 +930,6 @@ export type Bridge = {
   loginStart(): Promise<{ url: string; code: string }>
   loginWait(): Promise<{ signedIn: boolean }>
   loginCancel(): Promise<void>
-  /** Signs in with a Code pack's code alone (the shell trims and lowercases it); rejects with the reason in words (unknown, paused or expired code, too many tries, offline). `fresh`: this call claimed the code. */
-  packLogin(code: string): Promise<{ signedIn: boolean; fresh: boolean }>
-  /** Adds another code to the signed-in holder; rejects with the reason in words. `already`: it was this holder's. The new pack shows on the next `account`. */
-  packAdd(code: string): Promise<{ already: boolean }>
   sessions(): Promise<SessionRow[]>
   /** One root session by id, listed or not (`sessions` holds the latest 200); null when it is
    * gone or a subagent's. */
@@ -1246,8 +1219,6 @@ function tauriBridge(): Bridge {
     loginStart: () => invoke("login_start"),
     loginWait: () => invoke("login_wait"),
     loginCancel: () => invoke("login_cancel"),
-    packLogin: (code) => invoke("pack_login", { code }),
-    packAdd: (code) => invoke("pack_add", { code }),
     sessions: () => invoke("sessions"),
     openSession: (directory, sessionId) => invoke("open_session", { directory, sessionId }),
     transcript: (directory, sessionId) => invoke("transcript", { directory, sessionId }),

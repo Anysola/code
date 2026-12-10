@@ -45,66 +45,9 @@ impl Reply {
     }
 }
 
-/// A signed-in pack code: the credential to store, and whether this call claimed the code.
-#[derive(Debug, Clone)]
-pub struct PackLogin {
-    pub credential: Value,
-    pub fresh: bool,
-}
-
 /// This computer's name, as the server lists the device.
 pub fn device_name() -> String {
     gethostname::gethostname().to_string_lossy().into_owned()
-}
-
-/// A pack code as the server expects it: trimmed, lower case.
-pub fn normalize_code(code: &str) -> String {
-    code.trim().to_lowercase()
-}
-
-/// The window's text for a failed `/pack/login` or `/pack/add`: the server's own message where
-/// it sent one (the codes never appear in it), else a plain default for its error code.
-fn pack_error(reply: &Reply) -> String {
-    let message = reply
-        .body
-        .get("message")
-        .and_then(Value::as_str)
-        .filter(|m| !m.is_empty());
-    let (code, _) = reply.error();
-    let code = code.as_deref().unwrap_or(match reply.status {
-        404 => "not_found",
-        409 => "paused",
-        410 => "expired",
-        429 => "rate_limited",
-        _ => "",
-    });
-    let say = |default: &str| message.unwrap_or(default).to_string();
-    match code {
-        "not_found" => say("That code doesn’t open Anysola Code. Check it and try again."),
-        "paused" => say("This code is paused right now. Try again later."),
-        "expired" => say("This code has expired."),
-        "used" => say("That code is already in use."),
-        "terms_required" => say("Agree to the Terms and Privacy Policy to continue."),
-        "account" => say("Redeem this code at https://code.anysola.com/."),
-        "rate_limited" => match reply.retry_after {
-            Some(seconds) => format!("Too many attempts. Try again in {}.", wait(seconds)),
-            None => say("Too many attempts. Try again later."),
-        },
-        _ if reply.status >= 500 || code == "unavailable" => {
-            "Couldn’t check the code right now. Try again in a moment.".into()
-        }
-        _ => message.map_or_else(|| format!("HTTP {}", reply.status), str::to_string),
-    }
-}
-
-/// A wait as people say it: "about a minute", "12 minutes", "2 hours".
-fn wait(seconds: u64) -> String {
-    let minutes = seconds.div_ceil(60);
-    match minutes {
-        0..=1 => "a minute".into(),
-        2..=89 => format!("{minutes} minutes"),
-        _ => format!("{} hours", minutes.div_ceil(60)),
-    }
 }
 
 /// A started device login: what to show and how to poll.
@@ -156,43 +99,6 @@ impl Gateway {
             body,
             retry_after,
         })
-    }
-
-    /// `POST /pack/login` (no token): signs in with a Code pack's code alone. Returns the
-    /// credential value to store; the code is trimmed and lowercased, never logged or kept.
-    pub async fn pack_login(&self, code: &str, device_name: &str) -> Result<PackLogin, String> {
-        let body = json!({
-            "code": normalize_code(code),
-            "client": format!("anysola-code/{VERSION}"),
-            "deviceName": device_name,
-            "acceptTerms": true,
-        });
-        let reply = self
-            .account_call(reqwest::Method::POST, "/pack/login", Some(&body))
-            .await?;
-        if !reply.ok() {
-            return Err(pack_error(&reply));
-        }
-        Ok(PackLogin {
-            credential: credential(&reply.body, &self.base, "pack")?,
-            fresh: reply.body.get("fresh").and_then(Value::as_bool) == Some(true),
-        })
-    }
-
-    /// `POST /pack/add` (holder token): adds another code to the signed-in holder. Answers
-    /// `{ok, pack, already}`.
-    pub async fn pack_add(&self, code: &str) -> Result<Value, String> {
-        let body = json!({"code": normalize_code(code)});
-        let reply = self
-            .account_call(reqwest::Method::POST, "/pack/add", Some(&body))
-            .await?;
-        if reply.status == 401 {
-            return Err("Your sign-in has expired. Sign in again.".into());
-        }
-        if !reply.ok() {
-            return Err(pack_error(&reply));
-        }
-        Ok(reply.body)
     }
 
     /// Stores `credential` as the one Anysola login: the earlier one is revoked (best effort) and
@@ -310,7 +216,7 @@ impl Gateway {
     }
 }
 
-/// The stored credential of an approved device or pack login.
+/// The stored credential of an approved device login.
 fn credential(body: &Value, api_url: &str, method: &str) -> Result<Value, String> {
     let token = body
         .get("access_token")

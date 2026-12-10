@@ -3,10 +3,10 @@
 import { useState } from "react"
 
 import type { Account } from "../../../desktop/src/bridge"
-import { GIFT_URL, hasPackLeft, isPackOnly, limitsView, NEEDS_PACK, PACK_USED_UP, PLANS_URL } from "../../../desktop/src/tokens"
+import { limitsView, NEEDS_PLAN, PLANS_URL } from "../../../desktop/src/tokens"
 import { invoke, openUrl } from "./host"
 import { Icon } from "./Icon"
-import { chooseModel, dismissNotice, focusAddCode, retryConnection, setAccount, showAccount, signOut, useStore } from "./store"
+import { chooseModel, dismissNotice, retryConnection, setAccount, showAccount, signOut, useStore } from "./store"
 import { until } from "./util"
 
 type Signed = Extract<Account, { expired: false }>
@@ -21,8 +21,7 @@ export function useBlocked(): { scope: "five_hour" | "weekly"; resets: string | 
   // Once the account is known it decides (it is read again after a failure and after a reset is used); the failed
   // turn only stands in while it isn't.
   const scope = account ? account.blockedBy : hit ? "five_hour" : null
-  // An active pack pays when the windows are full: the server says so (`blockedBy` null).
-  if (!scope || hasPackLeft(account?.packs)) return null
+  if (!scope) return null
   const window = scope === "weekly" ? account?.weekly : account?.fiveHour
   return { scope, resets: until(window?.resetsAt ?? null) }
 }
@@ -100,20 +99,11 @@ function useBanner(): React.ReactNode {
         <button className="secondary" onClick={() => void signOut(true)}>Sign in again</button>
       </Strip>
     )
-  // Free plan with no pack, or a refusal of this account: sending needs a plan or a code.
-  if ((live && limitsView(live).needsPack) || failed?.errorKind === "access")
+  // Free plan, or a refusal of this account: sending needs a plan.
+  if ((live && limitsView(live).needsPlan) || failed?.errorKind === "access")
     return (
-      <Strip icon="lock" title={failed?.errorKind === "access" ? failed.error : live && isPackOnly(live) ? PACK_USED_UP : NEEDS_PACK}>
-        {live?.holder ? (
-          <button className="secondary" onClick={focusAddCode}>Add a code</button>
-        ) : live && isPackOnly(live) ? (
-          <button className="secondary" onClick={() => void openUrl(GIFT_URL).catch(() => undefined)}>Get or redeem a pack</button>
-        ) : (
-          <>
-            <button className="secondary" onClick={() => void openUrl(GIFT_URL).catch(() => undefined)}>Redeem a code</button>
-            <button className="link" onClick={() => void openUrl(PLANS_URL).catch(() => undefined)}>See plans</button>
-          </>
-        )}
+      <Strip icon="lock" title={failed?.errorKind === "access" ? failed.error : NEEDS_PLAN}>
+        <button className="secondary" onClick={() => void openUrl(PLANS_URL).catch(() => undefined)}>See plans</button>
       </Strip>
     )
   if (failed?.errorKind === "model")

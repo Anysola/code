@@ -49,7 +49,7 @@ import {
   worktreeToFolder,
   type Open,
 } from "./store"
-import { hasPackLeft, limitsView } from "./tokens"
+import { limitsView } from "./tokens"
 import { btn, Mark, resetsIn, Spinner, TitleBar, Tooltip, useEscape } from "./ui"
 
 // ---------------------------------------------------------------------------
@@ -90,10 +90,7 @@ export function useBlocked(open: Open): { scope: "five_hour" | "weekly"; resets:
   // The account is read again after a failure and after a reset is used: once it is known, it
   // decides. The failed turn only stands in while it isn't (it would keep the box shut for good).
   const scope = account ? account.blockedBy : hit ? "five_hour" : null
-  // An active pack pays when the windows are full: the server says so (`blockedBy` null); a window
-  // the client only learnt of from a failed turn must not shut the box either. The failed turn
-  // still shows its own error.
-  if (!scope || hasPackLeft(account?.packs)) return null
+  if (!scope) return null
   const window = scope === "weekly" ? account?.weekly : account?.fiveHour
   return { scope, resets: resetsIn(window?.resetsAt ?? null) }
 }

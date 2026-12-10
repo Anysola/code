@@ -35,11 +35,6 @@ button:disabled { cursor: default; opacity: 0.5; }
 .app { display: flex; flex-direction: column; height: 100%; min-width: 0; }
 .center { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; height: 100%; padding: 16px; text-align: center; }
 .lead { font-size: 1.15em; }
-.codeform { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 280px; text-align: left; }
-.codeform .mono, .agroup .mono { font-family: var(--vscode-editor-font-family, monospace); }
-.codeform .primary { width: 100%; }
-.terms { align-items: flex-start; }
-.terms .link { display: inline; }
 .devcode { font-family: var(--vscode-editor-font-family, monospace); font-size: 1.6em; letter-spacing: 0.12em; padding: 6px 12px; background: var(--vscode-textCodeBlock-background); border-radius: 4px; }
 .empty { color: var(--vscode-descriptionForeground); padding: 56px 20px 16px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .empty .mark { width: 44px; height: auto; color: var(--vscode-foreground); opacity: 0.9; margin-bottom: 4px; }
@@ -237,7 +232,6 @@ button.usage:hover { text-decoration: underline; }
 .agroup h2 { margin: 0; font-size: 0.85em; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--vscode-descriptionForeground); }
 .agroup p { margin: 0; }
 .arow { display: flex; align-items: center; gap: 10px; min-height: 26px; padding: 2px 0; }
-.addcode { display: flex; gap: 6px; }
 .arow-text { flex: 1; min-width: 0; }
 .trunc2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meter-side { display: flex; align-items: center; gap: 8px; flex: none; }

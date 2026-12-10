@@ -283,7 +283,6 @@ mod tests {
                 resets_at: None,
             },
             weekly: Window::default(),
-            pack: None,
         }
     }
 

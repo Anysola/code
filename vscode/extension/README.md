@@ -16,7 +16,7 @@ It is the same agent as the Anysola Code desktop app, with VS Code's own UI: onl
 
 ## What is where
 
-- **Chat:** the side bar on the right (`Ctrl+Esc` on Linux, `Ctrl+Shift+Q` on Windows). Its `...` menu has Account and Usage (plan, 5-hour and weekly limits, Code packs, saved resets, devices), Settings, Open Config, Open Personal Instructions, Manage Saved Permissions and Open in New Tab. A project's hooks, MCP servers, formatters and rules wait in a card in the chat until you allow them.
+- **Chat:** the side bar on the right (`Ctrl+Esc` on Linux, `Ctrl+Shift+Q` on Windows). Its `...` menu has Account and Usage (plan, 5-hour and weekly limits, saved resets, devices), Settings, Open Config, Open Personal Instructions, Manage Saved Permissions and Open in New Tab. A project's hooks, MCP servers, formatters and rules wait in a card in the chat until you allow them.
 - **Sessions** and **MCP Servers** views in the activity bar. Sessions can be renamed, exported or deleted from the row, and imported from the view's title; MCP servers can be enabled, disabled, retried and signed in or out.
 - **Settings** (`Anysola Code` in VS Code's Settings): `anysola.defaultMode`, `anysola.defaultModel`, `anysola.attachEditorContext`, `anysola.notifyWhenDone`, `anysola.notifyWhenWaiting`.
 - **Config:** `Anysola Code: Open Config` opens `~/.anysola-vscode/config.json` with completion and hover for permissions, MCP, hooks, models, agents, instructions, formatters, LSP and the sandbox. Saving it is enough.
@@ -36,6 +36,6 @@ It is the same agent as the Anysola Code desktop app, with VS Code's own UI: onl
 
 - VS Code 1.106 or newer, with the workspace trusted.
 - Windows x64, Linux x64 or Linux arm64.
-- An Anysola account with a Pro or Team plan, or a Code pack (its code alone signs in, no account). Anysola Code does not run on a free account without a pack.
+- An Anysola account with a Pro or Team plan. Anysola Code does not run on a free account.
 
 More at [www.anysola.com](https://www.anysola.com). Source: [github.com/Anysola/code](https://github.com/Anysola/code) (MIT).

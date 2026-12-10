@@ -6,8 +6,7 @@ import { ArrowLeft } from "lucide-react"
 import { useEffect, useRef, type ComponentType } from "react"
 
 import { reloadPrefs } from "../prefs"
-import { closeSettings, openSettings, useStore, type SettingsSection } from "../store"
-import { showsBilling } from "../tokens"
+import { closeSettings, openSettings, type SettingsSection } from "../store"
 import { btn, cn, Kbd, TitleBar, useEscape } from "../ui"
 import { AccountSection, BillingSection, UsageSection } from "./account"
 import { AdvancedSection, CommandsSection, InstructionsSection, PermissionsSection, SkillsSection } from "./agent"
@@ -61,11 +60,8 @@ const ALL = NAV.flatMap((g) => g.items)
 
 export function Settings({ section }: { section: SettingsSection }) {
   const scroller = useRef<HTMLDivElement>(null)
-  const billing = useStore((s) => showsBilling(s.account && !s.account.expired ? s.account : null))
-  const hidden = (id: SettingsSection) => id === "billing" && !billing
-  const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => !hidden(i.id)) }))
-  // Billing is not there for a code holder: a direct way in lands on Account.
-  const item = ALL.find((i) => i.id === section && !hidden(i.id)) ?? ALL[0]
+  const nav = NAV
+  const item = ALL.find((i) => i.id === section) ?? ALL[0]
   const View = item.view
   useEffect(() => {
     void reloadPrefs()
