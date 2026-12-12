@@ -613,7 +613,7 @@ mod tests {
 
     #[test]
     fn a_full_window_is_never_retried() {
-        let body = r#"{"type":"error","error":{"type":"rate_limit_error","message":"5-hour limit reached. Resets in 2 h. You have 1 banked reset."}}"#;
+        let body = r#"{"type":"error","error":{"type":"rate_limit_error","message":"5-hour limit reached. Resets in 2h. You have 1 banked reset."}}"#;
         let plain = ApiError::http(429, body.into(), None, None);
         assert_eq!(plain.reason, Reason::RateLimit);
         let error = plain.usage_limit(WindowId::FiveHour);
@@ -624,7 +624,7 @@ mod tests {
         assert_eq!(session.kind, USAGE_LIMIT_KIND);
         assert_eq!(
             session.message,
-            "5-hour limit reached. Resets in 2 h. You have 1 banked reset."
+            "5-hour limit reached. Resets in 2h. You have 1 banked reset."
         );
     }
 }

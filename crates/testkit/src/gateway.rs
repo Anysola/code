@@ -139,7 +139,7 @@ fn default_poll(index: usize) -> Reply {
     }
 }
 
-/// The fake's windows reset 2 h (5-hour) and 3 d 4 h (weekly) after each reply, so texts that
+/// The fake's windows reset 2h (5-hour) and 3d 4h (weekly) after each reply, so texts that
 /// count down from the real clock read the same in every run.
 pub fn five_hour_reset() -> String {
     from_now(2 * 3_600_000)
@@ -199,7 +199,7 @@ pub fn limit_reply(bank: usize) -> Reply {
     };
     Reply::Json {
         status: 429,
-        body: json!({"type": "error", "error": {"type": "rate_limit_error", "message": format!("5-hour limit reached. Resets in 2 h.{banked}")}}),
+        body: json!({"type": "error", "error": {"type": "rate_limit_error", "message": format!("5-hour limit reached. Resets in 2h.{banked}")}}),
         headers: vec![
             ("x-should-retry".into(), "false".into()),
             ("x-anysola-limit".into(), "five_hour".into()),

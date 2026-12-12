@@ -208,29 +208,29 @@ impl UsageEvent {
     }
 }
 
-/// The gateway's `humanDuration`: `12 min`, `2 h`, `2 h 5 min`, `3 d`, `3 d 4 h`.
+/// The gateway's `humanDuration`: `12m`, `2h`, `2h 5m`, `3d`, `3d 4h`.
 pub fn human_duration(ms: u64) -> String {
     let minutes = ms.div_ceil(60_000).max(1);
     if minutes < 60 {
-        return format!("{minutes} min");
+        return format!("{minutes}m");
     }
     let (hours, rest) = (minutes / 60, minutes % 60);
     if hours < 24 {
         return if rest > 0 {
-            format!("{hours} h {rest} min")
+            format!("{hours}h {rest}m")
         } else {
-            format!("{hours} h")
+            format!("{hours}h")
         };
     }
     let (days, h) = (hours / 24, hours % 24);
     if h > 0 {
-        format!("{days} d {h} h")
+        format!("{days}d {h}h")
     } else {
-        format!("{days} d")
+        format!("{days}d")
     }
 }
 
-/// `in 2 h`, or `soon` when the time is unknown or past.
+/// `in 2h`, or `soon` when the time is unknown or past.
 pub fn resets_in(resets_at: Option<u64>, now: u64) -> String {
     match resets_at {
         Some(at) if at > now => format!("in {}", human_duration(at - now)),
@@ -301,13 +301,13 @@ mod tests {
 
     #[test]
     fn durations_match_the_gateway() {
-        assert_eq!(human_duration(1), "1 min");
-        assert_eq!(human_duration(59 * 60_000), "59 min");
-        assert_eq!(human_duration(2 * 3_600_000), "2 h");
-        assert_eq!(human_duration(2 * 3_600_000 + 5 * 60_000), "2 h 5 min");
-        assert_eq!(human_duration(3 * 86_400_000), "3 d");
-        assert_eq!(human_duration(3 * 86_400_000 + 4 * 3_600_000), "3 d 4 h");
+        assert_eq!(human_duration(1), "1m");
+        assert_eq!(human_duration(59 * 60_000), "59m");
+        assert_eq!(human_duration(2 * 3_600_000), "2h");
+        assert_eq!(human_duration(2 * 3_600_000 + 5 * 60_000), "2h 5m");
+        assert_eq!(human_duration(3 * 86_400_000), "3d");
+        assert_eq!(human_duration(3 * 86_400_000 + 4 * 3_600_000), "3d 4h");
         assert_eq!(resets_in(None, 5), "soon");
-        assert_eq!(resets_in(Some(10), 5), "in 1 min");
+        assert_eq!(resets_in(Some(10), 5), "in 1m");
     }
 }
