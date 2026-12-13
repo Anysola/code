@@ -1,24 +1,24 @@
 import { invoke, openUrl } from "./host"
 
-/** "now", "5 min", "3 h", "2 d", then the date. */
+/** "now", "5m", "3h", "2d", then the date. */
 export function ago(ms: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - ms) / 1000))
   if (s < 60) return "now"
-  if (s < 3600) return `${Math.floor(s / 60)} min`
-  if (s < 86400) return `${Math.floor(s / 3600)} h`
-  if (s < 86400 * 7) return `${Math.floor(s / 86400)} d`
+  if (s < 3600) return `${Math.floor(s / 60)}m`
+  if (s < 86400) return `${Math.floor(s / 3600)}h`
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d`
   return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" })
 }
 
-/** `in 40 min`, `in 3 h`, `in 2 d`; "soon" when it is past. */
+/** `in 40m`, `in 3h`, `in 2d`, as the desktop app and the web write it; "soon" when it is past. */
 export function until(iso: string | null): string | null {
   if (!iso) return null
   const s = Math.round((Date.parse(iso) - Date.now()) / 1000)
   if (!Number.isFinite(s)) return null
   if (s <= 60) return "soon"
-  if (s < 3600) return `in ${Math.round(s / 60)} min`
-  if (s < 86400) return `in ${Math.round(s / 3600)} h`
-  return `in ${Math.round(s / 86400)} d`
+  if (s < 3600) return `in ${Math.round(s / 60)}m`
+  if (s < 86400) return `in ${Math.round(s / 3600)}h`
+  return `in ${Math.round(s / 86400)}d`
 }
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
