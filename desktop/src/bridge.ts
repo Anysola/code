@@ -942,6 +942,8 @@ export type Handoff =
       id: string
       title: string
       conversationTitle: string
+      /** Display name of the Chat account that made the ticket; null when Chat didn't say. */
+      fromName: string | null
       summary: string
       transcriptBytes: number
       /** `renamedFrom`: the name Chat gave, when it was made safe (a path, a dot file, a name the agent loads). */

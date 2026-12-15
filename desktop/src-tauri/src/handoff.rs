@@ -161,6 +161,7 @@ pub(crate) fn handoff_state(app: State<'_, App>) -> Answer {
             "title": payload.title,
             "conversationTitle": payload.conversation_title,
             "summary": payload.summary,
+            "fromName": payload.from_name,
             "transcriptBytes": handoff::transcript_text(payload).len(),
             "files": payload.files.iter().map(|f| json!({"name": f.name, "renamedFrom": f.renamed_from, "bytes": f.content.len()})).collect::<Vec<_>>(),
             "folderName": handoff::folder_name(&payload.title),

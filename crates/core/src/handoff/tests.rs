@@ -202,6 +202,48 @@ fn payloads_are_checked() {
 }
 
 #[test]
+fn payload_from_is_optional_and_checked() {
+    let base = |from: Option<serde_json::Value>| {
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&payload_json(serde_json::json!([]))).unwrap();
+        if let Some(f) = from {
+            v["from"] = f;
+        }
+        serde_json::to_vec(&v).unwrap()
+    };
+    let name = |from| parse_payload(&base(from)).unwrap().from_name;
+    assert_eq!(name(None), None);
+    assert_eq!(name(Some(serde_json::Value::Null)), None);
+    assert_eq!(name(Some(serde_json::json!({}))), None);
+    assert_eq!(name(Some(serde_json::json!({"name": null}))), None);
+    assert_eq!(name(Some(serde_json::json!({"name": "  \u{200b} "}))), None);
+    assert_eq!(
+        name(Some(serde_json::json!({"name": "Alex"}))),
+        Some("Alex".into())
+    );
+    // Control, bidi and zero-width characters go, like in titles.
+    assert_eq!(
+        name(Some(
+            serde_json::json!({"name": "Alex\u{202e}\n\u{200b}Doe\u{0007}"})
+        )),
+        Some("Alex Doe".into())
+    );
+    // Capped at 80 characters.
+    let long = name(Some(serde_json::json!({"name": "x".repeat(500)}))).unwrap();
+    assert_eq!(long.chars().count(), 80);
+    // Wrong types are refused.
+    for bad in [
+        serde_json::json!("Alex"),
+        serde_json::json!(5),
+        serde_json::json!([]),
+        serde_json::json!({"name": 5}),
+        serde_json::json!({"name": {"x": 1}}),
+    ] {
+        assert!(parse_payload(&base(Some(bad.clone()))).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn file_names_are_made_safe() {
     let cases = [
         ("index.html", "index.html"),
@@ -281,6 +323,7 @@ fn sample(files: &[(&str, &str)]) -> Payload {
                 content: c.to_string(),
             })
             .collect(),
+        from_name: None,
     }
 }
 

@@ -2879,6 +2879,7 @@ function readyHandoff(): Handoff {
     id: "1",
     title: "Pricing page with yearly toggle",
     conversationTitle: "Pricing page with yearly toggle",
+    fromName: "Alex",
     summary: "Continued from the Anysola Chat “Pricing page with yearly toggle”: 6 messages, 2 files.",
     transcriptBytes: 14_210,
     files: [

@@ -141,6 +141,9 @@ struct Raw {
     summary: String,
     transcript: String,
     files: Vec<RawFile>,
+    /// Who made the ticket; absent or null when Chat doesn't say.
+    #[serde(default)]
+    from: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -157,6 +160,9 @@ pub struct Payload {
     pub summary: String,
     pub transcript: String,
     pub files: Vec<File>,
+    /// The display name of the Chat account that made the ticket (one line, at most 80
+    /// characters); `None` when Chat didn't say. A link can be forwarded, so the dialog names it.
+    pub from_name: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -187,6 +193,18 @@ pub fn parse_payload(body: &[u8]) -> Result<Payload, &'static str> {
     if raw.files.iter().any(|f| f.name.len() > 1_000) {
         return Err(BAD_PAYLOAD);
     }
+    // `from`: absent or null is unknown; otherwise an object whose `name` is null or a string.
+    let from_name = match raw.from.as_ref() {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::Object(o)) => match o.get("name") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(n)) if n.len() <= 2_000 => {
+                Some(one_line(n, 80)).filter(|n| !n.is_empty())
+            }
+            _ => return Err(BAD_PAYLOAD),
+        },
+        Some(_) => return Err(BAD_PAYLOAD),
+    };
     let files = raw
         .files
         .into_iter()
@@ -209,6 +227,7 @@ pub fn parse_payload(body: &[u8]) -> Result<Payload, &'static str> {
         summary: one_line(&raw.summary, 1_000),
         transcript: raw.transcript,
         files,
+        from_name,
     })
 }
 

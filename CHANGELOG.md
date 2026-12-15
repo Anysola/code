@@ -13,7 +13,8 @@ branch.
   `CHAT.md`. A new session then opens in that folder, in its main folder rather than a worktree, with a draft that
   points at `CHAT.md`; you send it yourself. Only links to Anysola Chat's own hand-off address are accepted; a
   file name the agent would load as instructions or settings (`AGENTS.md`, `opencode.json`, a dot file) is saved
-  with a leading `_`, and nothing in a hand-off changes permissions, modes, hooks or trust.
+  with a leading `_`, and nothing in a hand-off changes permissions, modes, hooks or trust. The dialog shows
+  which Chat account made the link and warns to open only hand-offs you started yourself.
 
 ## 1.10.1
 

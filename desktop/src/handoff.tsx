@@ -163,6 +163,12 @@ function Ready({ handoff }: { handoff: Ready }) {
       <p className="text-dense mt-1 truncate text-muted" title={handoff.conversationTitle}>
         {handoff.conversationTitle || handoff.title}
       </p>
+      <p className="text-dense mt-0.5 truncate text-muted" title={handoff.fromName ?? undefined}>
+        {handoff.fromName ? `From ${handoff.fromName} in Anysola Chat` : "From Anysola Chat"}
+      </p>
+      <p className="text-dense mt-2 text-muted">
+        Only open hand-offs you started yourself. The files and CHAT.md are written by that conversation.
+      </p>
 
       <ul className="mt-3 flex max-h-40 flex-col gap-0.5 overflow-y-auto" aria-label="Files">
         {rows.map((r, i) => (
