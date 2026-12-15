@@ -4,6 +4,12 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.10.1
+
+- **Pro sizes by name:** the desktop app and the VS Code panel show your plan as Pro, Pro 5x or Pro 10x.
+- **Times read the same everywhere:** remaining and elapsed times read 2h 40m, 4d 7h, 12m, in the desktop app and
+  the VS Code panel alike.
+
 ## 1.10.0
 
 - **Code runs on a Pro or Team plan:** Code packs and signing in with a pack code are gone. The sign-in screen

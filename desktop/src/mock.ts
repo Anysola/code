@@ -434,6 +434,7 @@ function accountFor(state: string, bank: number): Account {
   return {
     expired: false,
     plan: free ? "free" : "pro",
+    planLabel: free ? "Free" : "Pro 5x",
     included: !free,
     fiveHour: { percent: limited ? 100 : 34, resetsAt: iso(now + (limited ? 1.2 : 2.4) * 3_600_000) },
     weekly: { percent: limited ? 61 : 12, resetsAt: iso(now + 4 * 86_400_000) },

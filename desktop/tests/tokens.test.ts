@@ -27,6 +27,15 @@ test("the plan is named as the server sends it", () => {
   assert.equal(planLine({ plan: null }), "Anysola")
 })
 
+test("the server's plan label wins; without one the plan id names it", () => {
+  assert.equal(planName({ plan: "pro", planLabel: "Pro 5x" }), "Pro 5x")
+  assert.equal(planName({ plan: "pro", planLabel: " Pro 10x " }), "Pro 10x")
+  assert.equal(planLine({ plan: "pro", planLabel: "Pro 10x" }), "Pro 10x plan")
+  assert.equal(planName({ plan: "pro", planLabel: null }), "Pro")
+  assert.equal(planName({ plan: "pro", planLabel: "  " }), "Pro")
+  assert.equal(planName({ plan: "team" }), "Team")
+})
+
 test("saved resets list every one held and offer the first unless it waits", () => {
   const a = { id: "a", expiresAt: "2099-01-02T00:00:00Z", scope: "both" as const }
   const b = { id: "b", expiresAt: "2099-01-01T00:00:00Z", scope: "five_hour" as const }

@@ -115,6 +115,7 @@ Timeout 15 s (`AbortSignal.timeout(15_000)`). No `x-anysola-client`. Body is par
  "event":{"mode":"unlimited|multiplier","label":"…","until":"<ISO>|null"} | null}
 ```
 - 0.5.1 sent `credits`, `lowBalance` and `freeQuota` instead of `limits`; 1.0 reads none of them.
+- Pro tiers (2026-12-15): optional `"plan_label":"Free|Pro|Pro 5x|Pro 10x|Team"` next to `plan` (also `limits.planLabel` + `limits.tier`); `plan` stays `pro` for every Pro tier. Desktop and the VS Code panel name the plan from it (`account.rs` `plan_label`; blank or over 40 chars ignored) and fall back to the capitalised `plan` from an older server.
 
 ### 1.5 `GET /usage?days=7|30` `[1.0]`
 - Client: TUI `/usage` (key `t` toggles 7/30), CLI `anysola usage --days 7|30` (default 7), `--format default|json` (json prints the body pretty-printed with 2 spaces).

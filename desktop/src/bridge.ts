@@ -275,6 +275,8 @@ export type Account =
   | {
       expired: false
       plan: string | null
+      /** The plan as the server names it ("Pro 5x", "Pro 10x"); `null` from an older server. */
+      planLabel?: string | null
       included: boolean
       fiveHour: Window | null
       weekly: Window | null

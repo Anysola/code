@@ -155,6 +155,7 @@ pub(crate) fn account_json(body: &Value) -> Value {
     json!({
         "expired": false,
         "plan": body.get("plan"),
+        "planLabel": plan_label(body),
         "included": !body.get("access").is_some_and(Value::is_null),
         "fiveHour": limits.and_then(|l| l.get("fiveHour")),
         "weekly": limits.and_then(|l| l.get("weekly")),
@@ -164,6 +165,22 @@ pub(crate) fn account_json(body: &Value) -> Value {
         "requestsToday": body.pointer("/usageToday/requests").and_then(Value::as_f64).map(|n| n as u64),
         "event": event,
     })
+}
+
+/// The plan as the server names it ("Pro 5x"): `plan_label` next to `plan`, else a `planLabel`
+/// there or in `limits`. `None` from an older server, or a label that is blank or overlong; the
+/// window then names the plan from `plan` as before.
+fn plan_label(body: &Value) -> Option<&str> {
+    [
+        body.get("plan_label"),
+        body.get("planLabel"),
+        body.pointer("/limits/planLabel"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .map(str::trim)
+    .find(|l| !l.is_empty() && l.chars().count() <= 40)
 }
 
 /// The plan and both windows; `expired` when the token no longer works.
@@ -390,6 +407,29 @@ mod tests {
             held["held"],
             json!([{"id": "b1", "expiresAt": "2099-02-01T00:00:00.000Z", "scope": "five_hour",
                     "keptBecause": "Your weekly limit is full."}])
+        );
+        assert_eq!(
+            account["planLabel"],
+            Value::Null,
+            "an old server sends no label"
+        );
+        let tiered = |body: Value| account_json(&body)["planLabel"].clone();
+        assert_eq!(
+            tiered(json!({"plan": "pro", "plan_label": "Pro 5x"})),
+            "Pro 5x"
+        );
+        assert_eq!(
+            tiered(json!({"plan": "pro", "limits": {"plan": "pro", "planLabel": " Pro 10x "}})),
+            "Pro 10x"
+        );
+        assert_eq!(
+            tiered(json!({"plan": "pro", "plan_label": "  ", "planLabel": "Pro"})),
+            "Pro"
+        );
+        assert_eq!(tiered(json!({"plan": "pro", "plan_label": 5})), Value::Null);
+        assert_eq!(
+            tiered(json!({"plan": "pro", "plan_label": "x".repeat(41)})),
+            Value::Null
         );
         let plain = account_json(&json!({"plan": "free", "access": null, "event": null}));
         assert_eq!(plain["included"], false);

@@ -7,15 +7,22 @@ export function isFree(plan: string | null | undefined): boolean {
   return plan?.trim().toLowerCase() === "free"
 }
 
-/** The plan as the window names it: "Pro", "Team". `null`: no plan known. */
-export function planName(account: { plan: string | null }): string | null {
+type Named = { plan: string | null; planLabel?: string | null }
+
+/**
+ * The plan as the window names it: the server's label ("Pro 5x") when it sends one, else "Pro",
+ * "Team" from the plan id. `null`: no plan known.
+ */
+export function planName(account: Named): string | null {
+  const label = typeof account.planLabel === "string" ? account.planLabel.trim() : ""
+  if (label) return label
   const plan = account.plan?.trim()
   if (!plan) return null
   return plan.charAt(0).toUpperCase() + plan.slice(1)
 }
 
 /** The sidebar's account line: "Pro plan", or the product's name when no plan is known. */
-export function planLine(account: { plan: string | null }): string {
+export function planLine(account: Named): string {
   const name = planName(account)
   return name ? `${name} plan` : "Anysola"
 }
