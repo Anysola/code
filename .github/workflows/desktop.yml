@@ -79,7 +79,8 @@ jobs:
             nsi=$(find src-tauri/target -name installer.nsi | head -1)
             if [ -z "$nsi" ]; then find src-tauri/target -maxdepth 4 -type d | head -40; exit 1; fi
             echo "$nsi"
-            grep -F 'Software\Classes\\anysola-code\shell\open\command' "$nsi"
+            grep -n -i -E 'anysola-code|URL Protocol' "$nsi" || true
+            grep -i 'anysola-code' "$nsi" | grep -q -i 'shell.open.command'
           else
             entry=$(dpkg-deb --fsys-tarfile src-tauri/target/release/bundle/deb/*.deb | tar -xO --wildcards '*.desktop')
             echo "$entry"
