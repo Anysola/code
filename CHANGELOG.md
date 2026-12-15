@@ -4,6 +4,17 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## Unreleased
+
+- **Open in Code from Chat:** "Open in Code" in Anysola Chat now opens the desktop app (Windows and Linux register
+  the `anysola-code://` link; an open app takes it, a closed one starts with it). The app shows the conversation's
+  title and files and asks where they go: a new folder, named from the title, or a folder you pick. Nothing is
+  written before you confirm, nothing is overwritten (a taken name gets a number), and the conversation is saved as
+  `CHAT.md`. A new session then opens in that folder, in its main folder rather than a worktree, with a draft that
+  points at `CHAT.md`; you send it yourself. Only links to Anysola Chat's own hand-off address are accepted; a
+  file name the agent would load as instructions or settings (`AGENTS.md`, `opencode.json`, a dot file) is saved
+  with a leading `_`, and nothing in a hand-off changes permissions, modes, hooks or trust.
+
 ## 1.10.1
 
 - **Pro sizes by name:** the desktop app and the VS Code panel show your plan as Pro, Pro 5x or Pro 10x.

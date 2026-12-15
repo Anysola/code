@@ -6,7 +6,8 @@
 //! checks, `!` commands, formatters, MCP stdio servers, LSP servers, a worktree's setup command,
 //! the embedded terminal's shell (Linux only, see [`adopt_session`]). What must outlive the app
 //! never does: the updater's installer, "Open in editor", the browser `opener` opens, `reveal`,
-//! the restarted app. The app's own process is never put in a Job Object: whatever it starts
+//! the restarted app. Nor does the AppImage's one-time `xdg-mime` link registration (short, and
+//! waited for). The app's own process is never put in a Job Object: whatever it starts
 //! itself would inherit it, the installer first.
 //!
 //! - Windows: [`adopt`] puts the child in one app-wide Job Object that kills what it holds when

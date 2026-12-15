@@ -6,6 +6,7 @@ import { askDiscard, checkUpdated, resumeDeletes, setReviewing, useChrome } from
 import { Composer, Tasks } from "./composer"
 import { BackgroundRow, Banner, CloseConfirm, ContextMeter, FaultScreen, ForkNote, QueueChips, WorktreeStrip } from "./conversation"
 import { FormCard } from "./form-card"
+import { HandoffDialog } from "./handoff"
 import { TrustCards } from "./hooks-card"
 import { DeleteConfirm, SessionHeader, SidebarToggle, Toasts } from "./header"
 import { DiscardConfirm, Review } from "./review"
@@ -66,6 +67,7 @@ export function App() {
       <Palette />
       <DeleteConfirm />
       <CloseConfirm />
+      <HandoffDialog />
     </div>
   )
 }

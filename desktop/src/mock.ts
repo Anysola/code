@@ -88,6 +88,9 @@ import type {
   ErrorKind,
   FileDiff,
   FormRequest,
+  Handoff,
+  HandoffPlan,
+  HandoffTarget,
   Hook,
   HookDraft,
   HookFile,
@@ -1002,6 +1005,17 @@ export function mockBridge(): Bridge {
   const handlers = new Set<(e: CoreEvent) => void>()
   const emit = (e: CoreEvent) => setTimeout(() => handlers.forEach((h) => h(e)), 0)
   ;(window as unknown as { __mockEmit: typeof emit }).__mockEmit = emit
+  // `?state=handoff` (ready), `handoff-gone` (spent link), `handoff-offline`, `handoff-refused`.
+  let handoff: Handoff | null =
+    state === "handoff"
+      ? readyHandoff()
+      : state === "handoff-gone"
+        ? { stage: "failed", id: "1", message: "This link was already used or has expired. Open it again from Chat.", retry: false }
+        : state === "handoff-offline"
+          ? { stage: "failed", id: "1", message: "Anysola Chat couldn’t be reached. Check your connection and try again.", retry: true }
+          : state === "handoff-refused"
+            ? { stage: "refused", message: "This link can’t be opened: it doesn’t come from Anysola Chat. Use “Open in Code” in Chat." }
+            : null
   const transcripts = new Map<string, Item[]>([
     ["ses_pricing", pricingItems],
     [
@@ -2826,6 +2840,27 @@ export function mockBridge(): Bridge {
     async terminalAck() {},
     async terminalClose() {},
     async terminalCloseAll() {},
+    async handoffState() {
+      return handoff
+    },
+    async handoffRetry() {
+      handoff = { stage: "fetching", id: "1" }
+      emit({ type: "handoff" })
+      await wait(600)
+      handoff = readyHandoff()
+      emit({ type: "handoff" })
+    },
+    async handoffDismiss() {
+      handoff = null
+    },
+    async handoffPlan(_id, target) {
+      return handoffPlan(target)
+    },
+    async handoffWrite(_id, target) {
+      await wait(300)
+      handoff = null
+      return handoffPlan(target)
+    },
     async pickFolder() {
       return WEB
     },
@@ -2836,4 +2871,26 @@ export function mockBridge(): Bridge {
     },
     window: { minimize() {}, toggleMaximize() {}, close() {} },
   }
+}
+
+function readyHandoff(): Handoff {
+  return {
+    stage: "ready",
+    id: "1",
+    title: "Pricing page with yearly toggle",
+    conversationTitle: "Pricing page with yearly toggle",
+    summary: "Continued from the Anysola Chat “Pricing page with yearly toggle”: 6 messages, 2 files.",
+    transcriptBytes: 14_210,
+    files: [
+      { name: "pricing.tsx", renamedFrom: null, bytes: 6_480 },
+      { name: "plans.ts", renamedFrom: "src/lib/plans.ts", bytes: 1_204 },
+    ],
+    folderName: "pricing-page-with-yearly-toggle",
+    home: "/home/alex",
+  }
+}
+
+function handoffPlan(target: HandoffTarget): HandoffPlan {
+  const folder = target.kind === "new" ? `${target.parent}/${target.name}` : target.folder
+  return { folder, create: target.kind === "new", transcript: "CHAT.md", files: ["pricing.tsx", "plans.ts"] }
 }

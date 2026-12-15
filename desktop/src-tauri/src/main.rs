@@ -14,6 +14,7 @@ mod discord;
 mod editor;
 mod events;
 mod git;
+mod handoff;
 mod hooks;
 mod live;
 mod output;
@@ -117,6 +118,8 @@ pub(crate) struct App {
     /// The session import in flight, if any (which one it is, and its cancel): one at a time; a
     /// new one, stopping the cores or quitting cancels it.
     pub(crate) import: std::sync::Mutex<Option<(u64, anysola_core::api::CancellationToken)>>,
+    /// An "Open in Code" hand-off from Chat, until the window writes or drops it.
+    pub(crate) handoff: handoff::Desk,
 }
 
 /// One key per folder however it is spelled: Windows hands the same folder over with either
@@ -1246,11 +1249,14 @@ fn main() {
     tauri::Builder::default()
         // A second start shows the window that is open: two apps on one database would each
         // run the folders' MCP servers and miss each other's turns.
-        .plugin(tauri_plugin_single_instance::init(|handle, _, _| {
+        // A second start with an `anysola-code://` link (the OS starts the app for it) hands the
+        // link to this one.
+        .plugin(tauri_plugin_single_instance::init(|handle, args, _| {
             if let Some(window) = handle.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
+            handoff::from_args(handle, args);
         }))
         // Size, position and maximized state come back on the next start.
         .plugin(tauri_plugin_window_state::Builder::default().build())
@@ -1273,6 +1279,7 @@ fn main() {
             terminals: terminal::Manager::default(),
             asides: std::sync::Mutex::default(),
             import: std::sync::Mutex::default(),
+            handoff: handoff::Desk::default(),
         })
         // Closing the window while turns run asks first; `quit` then stops them and exits. A
         // second close soon after does the same without the window, which may not be answering.
@@ -1308,6 +1315,13 @@ fn main() {
             }
         })
         .setup(|app| {
+            // Started by the OS for an `anysola-code://` link: the window asks for it once loaded.
+            // `args_os`: `args` would panic on an argument that isn't Unicode.
+            let args = std::env::args_os()
+                .skip(1)
+                .filter_map(|a| a.into_string().ok());
+            handoff::from_args(app.app_handle(), args);
+            handoff::register_appimage();
             let state = app.state::<App>();
             let wanted = state.prefs().discord;
             let _ = state.discord.set(discord::Handle::start(wanted));
@@ -1412,6 +1426,11 @@ fn main() {
             servers::mcp_sign_in_wait,
             servers::mcp_sign_in_cancel,
             servers::mcp_sign_out,
+            handoff::handoff_state,
+            handoff::handoff_retry,
+            handoff::handoff_dismiss,
+            handoff::handoff_plan,
+            handoff::handoff_write,
             hooks::hooks,
             hooks::hook_add,
             hooks::hook_update,

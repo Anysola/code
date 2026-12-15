@@ -69,6 +69,21 @@ jobs:
         # No updater artifacts: they need the signing key, which only release.yml gets, so a
         # branch push can't reach it.
         run: npx tauri build --bundles ${{ matrix.bundles }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Link registration
+        # "Open in Code" from Chat: the installer registers anysola-code:// (NSIS from
+        # tauri.conf.json plugins.deep-link; the .deb's entry from linux/main.desktop).
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            nsi=$(find desktop/src-tauri/target/release/nsis -name installer.nsi | head -1)
+            grep -F 'Software\Classes\\anysola-code\shell\open\command' "$nsi"
+          else
+            entry=$(dpkg-deb --fsys-tarfile desktop/src-tauri/target/release/bundle/deb/*.deb | tar -xO --wildcards '*.desktop')
+            echo "$entry"
+            grep -Fx 'MimeType=x-scheme-handler/anysola-code;' <<<"$entry"
+            grep -Fx 'Exec=anysola-desktop %u' <<<"$entry"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: anysola-code-desktop-${{ matrix.build }}

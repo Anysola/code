@@ -876,6 +876,8 @@ export type CoreEvent =
   | { type: "notice"; message: string }
   /** The user closed the window while `busy` turns run; the window asks, then calls `quit`. */
   | { type: "closeRequested"; busy: number }
+  /** An "Open in Code" hand-off from Chat arrived or changed: read it with `handoffState`. */
+  | { type: "handoff" }
   | { type: "terminalData"; id: string; data: string }
   | { type: "terminalExit"; id: string; code: number | null }
   /** An update is downloading; `total` null when the size isn't known. */
@@ -925,6 +927,36 @@ export type AsideResult = { text: string } | { error: { kind: AsideErrorKind; me
 export type MemoryFiles = { project: string; personal: string }
 
 export type MemoryScope = "project" | "personal"
+
+/**
+ * An "Open in Code" hand-off from Chat, as the window sees it: the link was refused, its payload
+ * is being fetched, the fetch failed (`retry`: the same link can be tried again), it is ready to
+ * be written (names and sizes only; the content stays in the app), or it is being written.
+ */
+export type Handoff =
+  | { stage: "refused"; message: string }
+  | { stage: "fetching"; id: string }
+  | { stage: "failed"; id: string; message: string; retry: boolean }
+  | {
+      stage: "ready"
+      id: string
+      title: string
+      conversationTitle: string
+      summary: string
+      transcriptBytes: number
+      /** `renamedFrom`: the name Chat gave, when it was made safe (a path, a dot file, a name the agent loads). */
+      files: { name: string; renamedFrom: string | null; bytes: number }[]
+      /** A folder name made from the title. */
+      folderName: string
+      home: string
+    }
+  | { stage: "writing"; id: string }
+
+/** Where a hand-off goes: a new folder (made safe, numbered when taken) or one that exists. */
+export type HandoffTarget = { kind: "new"; parent: string; name: string } | { kind: "existing"; folder: string }
+
+/** The names a hand-off uses (or used) in `folder`: the transcript (`CHAT.md`, numbered when taken) and each file in order. */
+export type HandoffPlan = { folder: string; create?: boolean; transcript: string; files: string[] }
 
 export type Bridge = {
   /** `fault`: the app's own data can't be opened (a broken or locked database); signing in won't help. */
@@ -1207,6 +1239,17 @@ export type Bridge = {
   /** The close question was answered "keep working": closing again asks again. */
   keepOpen(): Promise<void>
 
+  /** The hand-off waiting for the window, or null. */
+  handoffState(): Promise<Handoff | null>
+  /** Fetches a failed hand-off's link again (only when `retry`). */
+  handoffRetry(id: string): Promise<void>
+  /** Drops the hand-off `id` (null: a refused link) unless a newer one replaced it; nothing is written. */
+  handoffDismiss(id: string | null): Promise<void>
+  /** The names writing to `target` would use now. Rejects with a sentence (not a folder, the app's own data). */
+  handoffPlan(id: string, target: HandoffTarget): Promise<HandoffPlan>
+  /** Writes the hand-off (never over a file: a taken name is numbered) and drops it. */
+  handoffWrite(id: string, target: HandoffTarget): Promise<HandoffPlan>
+
   pickFolder(defaultPath?: string | null): Promise<string | null>
   openUrl(url: string): Promise<void>
   onEvent(handler: (e: CoreEvent) => void): () => void
@@ -1340,6 +1383,11 @@ function tauriBridge(): Bridge {
     terminalAck: (id, bytes) => invoke("terminal_ack", { id, bytes }),
     terminalClose: (id) => invoke("terminal_close", { id }),
     terminalCloseAll: () => invoke("terminal_close_all"),
+    handoffState: () => invoke("handoff_state"),
+    handoffRetry: (id) => invoke("handoff_retry", { id }),
+    handoffDismiss: (id) => invoke("handoff_dismiss", { id }),
+    handoffPlan: (id, target) => invoke("handoff_plan", { id, target }),
+    handoffWrite: (id, target) => invoke("handoff_write", { id, target }),
     quit: () => invoke("quit"),
     keepOpen: () => invoke("keep_open"),
     async pickFolder(defaultPath) {

@@ -13,6 +13,7 @@ pub mod env;
 pub mod events;
 pub mod formatter;
 pub mod gateway;
+pub mod handoff;
 pub mod hooks;
 pub mod ids;
 pub mod instructions;

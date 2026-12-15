@@ -24,6 +24,9 @@ import {
   type FormAnswer,
   type FormRequest,
   type GitStatus,
+  type Handoff,
+  type HandoffPlan,
+  type HandoffTarget,
   type Hooks,
   type TrustItem,
   type TrustKind,
@@ -268,6 +271,8 @@ export type State = {
   comments: Comment[]
   /** The app's folder for sessions without a project, once known. */
   scratch: string | null
+  /** An "Open in Code" hand-off from Chat waiting for the user (the dialog shows it while signed in). */
+  handoff: Handoff | null
   /** Tool inputs the model is writing, by call id, for their `streaming` rows (any session). */
   inputs: Record<string, ToolInput>
   /** Running commands' output so far, by call id (any session). */
@@ -357,6 +362,7 @@ let state: State = {
   trustChanged: 0,
   trust: {},
   scratch: null,
+  handoff: null,
   inputs: {},
   outputs: {},
   usage: {},
@@ -644,6 +650,8 @@ export async function start() {
   started = true
   bridge = await getBridge()
   bridge.onEvent(onEvent)
+  // A link that started the app waits in it until the window asks.
+  void loadHandoff()
   clearStaleTerminals()
   onPrefsFailure((notice) => set({ notice, noticeLink: null }))
   // The update check waits for the preference that may turn it off; the first session too, so
@@ -2548,6 +2556,9 @@ function onEvent(e: CoreEvent) {
       closed.add(e.formId)
       set((s) => ({ forms: s.forms.filter((f) => f.formId !== e.formId) }))
       return
+    case "handoff":
+      void loadHandoff()
+      return
     case "closeRequested":
       set({ closing: e.busy })
       return
@@ -2896,3 +2907,72 @@ function screenshotScenes() {
   if (params.has("aside"))
     void askAside(params.get("aside") === "long" ? "Which cards read the price, and does each follow the toggle now?" : "What does the yearly toggle change now?")
 }
+
+// ---------------------------------------------------------------------------
+// "Open in Code" from Chat
+// ---------------------------------------------------------------------------
+
+let handoffReads = 0
+
+/** Reads the hand-off waiting in the app (a link may have started the app before the window). */
+export async function loadHandoff() {
+  if (!bridge) return
+  const n = ++handoffReads
+  try {
+    const handoff = await bridge.handoffState()
+    if (n === handoffReads) set({ handoff })
+  } catch {
+    // Nothing to show.
+  }
+}
+
+/** Drops the hand-off shown; one that came meanwhile shows next. */
+export async function dismissHandoff() {
+  const shown = state.handoff
+  set({ handoff: null })
+  await bridge.handoffDismiss(shown && "id" in shown ? shown.id : null).catch(() => {})
+  await loadHandoff()
+}
+
+export async function retryHandoff(id: string) {
+  try {
+    await bridge.handoffRetry(id)
+  } catch (e) {
+    set({ handoff: { stage: "refused", message: message(e) } })
+  }
+}
+
+export function planHandoff(id: string, target: HandoffTarget): Promise<HandoffPlan> {
+  return bridge.handoffPlan(id, target)
+}
+
+/** The draft a hand-off's session starts with: fixed words, nothing from the payload. */
+export function handoffDraft(transcript: string, files: number) {
+  return files > 0
+    ? `Continue from the Chat conversation in ${transcript}. The files from Chat are in this folder.`
+    : `Continue from the Chat conversation in ${transcript}.`
+}
+
+/**
+ * Writes the hand-off to `target`, then opens a new session there with a draft (not sent) that
+ * points at the transcript. The session works in the folder itself, where the files are (a new
+ * worktree wouldn't have them). Resolves with why it failed, or null.
+ */
+export async function acceptHandoff(id: string, target: HandoffTarget): Promise<string | null> {
+  let written: HandoffPlan
+  try {
+    written = await bridge.handoffWrite(id, target)
+  } catch (e) {
+    return message(e)
+  }
+  // A link that came during the write shows next.
+  void loadHandoff()
+  await newSession(written.folder)
+  setPlace("folder")
+  const open = state.open
+  // Not typed: the draft is flagged, like any text the app puts there.
+  if (open && !open.sessionId && sameFolder(open.directory, written.folder))
+    setDraft(draftKey(open), { text: handoffDraft(written.transcript, written.files.length), pasted: [], stamp: ++stamps })
+  return null
+}
+
