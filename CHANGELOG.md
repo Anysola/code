@@ -4,7 +4,7 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
-## Unreleased
+## 1.11.0
 
 - **Open in Code from Chat:** "Open in Code" in Anysola Chat now opens the desktop app (Windows and Linux register
   the `anysola-code://` link; an open app takes it, a closed one starts with it). The app shows the conversation's
