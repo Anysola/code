@@ -340,7 +340,7 @@ pub(crate) fn register_appimage() {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 const HANDLER: &str = "anysola-code-handler.desktop";
 
 /// The AppImage's desktop entry: hidden from menus, it only takes the links.
