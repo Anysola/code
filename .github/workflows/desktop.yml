@@ -76,12 +76,12 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$RUNNER_OS" = Windows ]; then
-            nsi=$(find desktop/src-tauri/target -name installer.nsi | head -1)
-            if [ -z "$nsi" ]; then find desktop/src-tauri/target -maxdepth 4 -type d | head -40; exit 1; fi
+            nsi=$(find src-tauri/target -name installer.nsi | head -1)
+            if [ -z "$nsi" ]; then find src-tauri/target -maxdepth 4 -type d | head -40; exit 1; fi
             echo "$nsi"
             grep -F 'Software\Classes\\anysola-code\shell\open\command' "$nsi"
           else
-            entry=$(dpkg-deb --fsys-tarfile desktop/src-tauri/target/release/bundle/deb/*.deb | tar -xO --wildcards '*.desktop')
+            entry=$(dpkg-deb --fsys-tarfile src-tauri/target/release/bundle/deb/*.deb | tar -xO --wildcards '*.desktop')
             echo "$entry"
             grep -Fx 'MimeType=x-scheme-handler/anysola-code;' <<<"$entry"
             grep -Fx 'Exec=anysola-desktop %u' <<<"$entry"
