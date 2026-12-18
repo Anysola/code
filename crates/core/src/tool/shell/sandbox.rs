@@ -113,6 +113,32 @@ fn runtime_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// Regular Xauthority cookie files to mask with `/dev/null`, deduplicated by real path.
+/// Device nodes (such as `/dev/null` when `XAUTHORITY=/dev/null` or `~/.Xauthority -> /dev/null`),
+/// directories, sockets, and broken symlinks are skipped so `--ro-bind /dev/null` never shadows
+/// `/dev/null` itself or fails `bwrap`.
+#[cfg(target_os = "linux")]
+fn xauthority_masks(candidates: &[PathBuf]) -> Vec<PathBuf> {
+    let mut masked = Vec::new();
+    for path in candidates {
+        if !path.is_absolute() {
+            continue;
+        }
+        let Ok(real) = std::fs::canonicalize(path) else {
+            continue;
+        };
+        if !real.is_absolute() || real.starts_with("/dev") || masked.contains(&real) {
+            continue;
+        }
+        if std::fs::symlink_metadata(&real)
+            .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+        {
+            masked.push(real);
+        }
+    }
+    masked
+}
+
 /// Returns the `bwrap` binary path if bubblewrap is installed and functional on this machine.
 #[cfg(target_os = "linux")]
 pub fn bwrap_path() -> Option<&'static Path> {
@@ -301,26 +327,6 @@ fn build_bwrap_args(
             out.extend(["--ro-bind".into(), "/dev/null".into(), real]);
         }
     }
-    let mut xauth_paths = Vec::new();
-    if let Some(env_xauth) = std::env::var_os("XAUTHORITY").map(PathBuf::from)
-        && env_xauth.is_absolute()
-    {
-        xauth_paths.push(env_xauth);
-    }
-    xauth_paths.push(crate::paths::home_dir().join(".Xauthority"));
-    let mut hidden_xauth = Vec::new();
-    for path in xauth_paths {
-        let real = std::fs::canonicalize(&path).unwrap_or(path);
-        if real.is_absolute()
-            && !hidden_xauth.contains(&real)
-            && std::fs::symlink_metadata(&real)
-                .is_ok_and(|m| !m.is_dir() && !m.file_type().is_symlink())
-        {
-            let text = real.to_string_lossy().into_owned();
-            out.extend(["--ro-bind".into(), "/dev/null".into(), text]);
-            hidden_xauth.push(real);
-        }
-    }
     for var in [
         "DBUS_SESSION_BUS_ADDRESS",
         "DISPLAY",
@@ -397,6 +403,16 @@ fn build_bwrap_args(
                 out.extend(["--ro-bind".into(), "/dev/null".into(), path]);
             }
         }
+    }
+    // Hide Xauthority cookie files last as well, so no writable bind above can expose them.
+    let mut xauth_candidates = Vec::new();
+    if let Some(env_xauth) = std::env::var_os("XAUTHORITY").map(PathBuf::from) {
+        xauth_candidates.push(env_xauth);
+    }
+    xauth_candidates.push(crate::paths::home_dir().join(".Xauthority"));
+    for path in xauthority_masks(&xauth_candidates) {
+        let text = path.to_string_lossy().into_owned();
+        out.extend(["--ro-bind".into(), "/dev/null".into(), text]);
     }
     out.extend([
         "--die-with-parent".into(),
@@ -802,6 +818,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn bwrap_args_strip_display_env_and_mask_xauthority() {
+        use std::os::unix::fs::symlink;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("proj");
         std::fs::create_dir_all(&root).unwrap();
@@ -824,5 +841,24 @@ mod tests {
                 "missing --unsetenv {var}: {args:?}"
             );
         }
+        // Regular cookie file is masked (and deduplicated); /dev/null, symlink->/dev/null,
+        // directories, and broken symlinks are all skipped so /dev/null is never bound read-only.
+        let cookie = dir.path().join(".Xauthority");
+        std::fs::write(&cookie, b"cookie").unwrap();
+        let link_to_cookie = dir.path().join("xauth-link");
+        symlink(&cookie, &link_to_cookie).unwrap();
+        let link_to_devnull = dir.path().join("xauth-devnull");
+        symlink("/dev/null", &link_to_devnull).unwrap();
+        let broken = dir.path().join("xauth-broken");
+        symlink(dir.path().join("missing"), &broken).unwrap();
+        let masked = xauthority_masks(&[
+            PathBuf::from("/dev/null"),
+            link_to_devnull,
+            root.clone(),
+            broken,
+            cookie.clone(),
+            link_to_cookie,
+        ]);
+        assert_eq!(masked, vec![std::fs::canonicalize(&cookie).unwrap()]);
     }
 }

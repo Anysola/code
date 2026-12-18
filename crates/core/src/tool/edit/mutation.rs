@@ -125,24 +125,6 @@ pub(crate) async fn write_file_verified(
     .map_err(std::io::Error::other)?
 }
 
-/// Writes `content`, creating missing parent directories. The bytes go to a temporary file next
-/// to the target that then replaces it, so an interrupted write never leaves a truncated file; a
-/// symlink keeps pointing at the replaced file and that file keeps its permissions.
-pub(crate) async fn write_file(path: &Path, content: &str) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
-    let target = match tokio::fs::canonicalize(path).await {
-        Ok(target) => target,
-        Err(error) if is_missing(&error) => path.to_path_buf(),
-        Err(error) => return Err(error),
-    };
-    let content = content.to_string();
-    tokio::task::spawn_blocking(move || replace(&target, content.as_bytes()))
-        .await
-        .map_err(std::io::Error::other)?
-}
-
 fn replace(target: &Path, content: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let permissions = match std::fs::metadata(target) {
@@ -176,19 +158,26 @@ fn replace(target: &Path, content: &[u8]) -> std::io::Result<()> {
 }
 
 /// Runs the configured formatters on a written file. When one succeeded, the file's BOM state is
-/// restored; returns the file's text (without BOM) as it now is.
+/// restored (still verifying `expected_real`); returns the file's text (without BOM) as it now is.
 pub(crate) async fn format(
     ctx: &super::super::ToolContext,
     path: &Path,
+    expected_real: &Path,
     bom: bool,
 ) -> Option<String> {
+    if crate::config::real_path(path) != expected_real {
+        return None;
+    }
     let formatters = ctx.host.formatters()?;
     if !formatters.format(path, &ctx.directory, &ctx.worktree).await {
         return None;
     }
+    if crate::config::real_path(path) != expected_real {
+        return None;
+    }
     let file = read_text(path).await.ok()?;
     if file.bom != bom {
-        let _ = write_file(path, &join_bom(&file.text, bom)).await;
+        let _ = write_file_verified(path, expected_real, &join_bom(&file.text, bom)).await;
     }
     Some(file.text)
 }

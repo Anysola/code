@@ -83,6 +83,7 @@ async fn edit(input: &Input, ctx: &ToolContext) -> ToolResult {
         .await;
     access::refuse_foreign_write(ctx, &target)?;
     access::authorize_external(ctx, &[&target]).await?;
+    mutation::verify_unchanged_target(ctx, &target, &target.real)?;
 
     let original =
         mutation::read_text(&target.absolute)
@@ -104,7 +105,6 @@ async fn edit(input: &Input, ctx: &ToolContext) -> ToolResult {
     let replaced = matches.apply(source, if replace_all { count } else { 1 });
     let preview = (count == 1 || (count > 1 && replace_all))
         .then(|| json!({ "files": [FileDiff::new(&target.resource, source, &replaced, Status::Modified).to_value()] }));
-    let approved_real = crate::config::real_path(&target.absolute);
     ctx.ask(PermissionRequest {
         action: "edit".into(),
         resources: target.resources(),
@@ -138,17 +138,17 @@ async fn edit(input: &Input, ctx: &ToolContext) -> ToolResult {
         )));
     }
 
-    mutation::verify_unchanged_target(ctx, &target, &approved_real)?;
+    mutation::verify_unchanged_target(ctx, &target, &target.real)?;
     let (replacement_bom, after) = mutation::split_bom(&replaced);
     let bom = original.bom || replacement_bom;
     mutation::write_file_verified(
         &target.absolute,
-        &approved_real,
+        &target.real,
         &mutation::join_bom(after, bom),
     )
     .await
     .map_err(|_| failed())?;
-    let formatted = mutation::format(ctx, &target.absolute, bom).await;
+    let formatted = mutation::format(ctx, &target.absolute, &target.real, bom).await;
     let after = formatted.as_deref().unwrap_or(after);
     let file = FileDiff::new(&target.resource, source, after, Status::Modified);
     let plural = if count == 1 { "" } else { "s" };

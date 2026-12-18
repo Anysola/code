@@ -484,7 +484,15 @@ impl Store {
 /// Whether the ignore rules of the checkout `target` match `path` (tracked or not).
 fn ignored_in(target: &Path, path: &str) -> bool {
     crate::console::command("git")
-        .args(["check-ignore", "--no-index", "-q", "--", path])
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "check-ignore",
+            "--no-index",
+            "-q",
+            "--",
+            path,
+        ])
         .current_dir(target)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -536,6 +544,7 @@ fn checkout_subset(
     let index = TempIndex(git_dir.join(format!("subset-{}.index", crate::ids::part())));
     let run = |args: &[&str], input: Option<&[u8]>| -> Result<Vec<u8>, String> {
         let mut child = crate::console::command("git")
+            .args(["-c", "core.fsmonitor=false"])
             .arg("--git-dir")
             .arg(git_dir)
             .arg("--work-tree")
@@ -588,6 +597,7 @@ pub fn overlay(
     let in_target = |args: &[&str]| {
         let mut command = crate::console::command("git");
         command
+            .args(["-c", "core.fsmonitor=false"])
             .arg("--git-dir")
             .arg(git_dir)
             .arg("--work-tree")
@@ -638,7 +648,7 @@ pub fn overlay(
     // What the target's own checkout tracks there and the tree lacks.
     let tracked = split(
         crate::console::command("git")
-            .args(["ls-files", "-z", "--", scope])
+            .args(["-c", "core.fsmonitor=false", "ls-files", "-z", "--", scope])
             .current_dir(target)
             .env("GIT_LITERAL_PATHSPECS", "1")
             .stdin(Stdio::null())
@@ -659,7 +669,14 @@ pub fn overlay(
             .flat_map(|p| [p.as_bytes(), b"\0"].concat())
             .collect();
         let mut child = crate::console::command("git")
-            .args(["check-ignore", "--no-index", "--stdin", "-z"])
+            .args([
+                "-c",
+                "core.fsmonitor=false",
+                "check-ignore",
+                "--no-index",
+                "--stdin",
+                "-z",
+            ])
             .current_dir(target)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -31,6 +31,9 @@ pub struct External {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub absolute: PathBuf,
+    /// Real path resolved at `resolve` time (symlinks resolved via `config::real_path`), used to
+    /// detect symlink swaps across approval prompts before reading or writing.
+    pub real: PathBuf,
     /// Directory-relative for internal paths, absolute for external ones (always `/`-separated).
     pub resource: String,
     pub external: Option<External>,
@@ -230,6 +233,7 @@ pub fn resolve_at(ctx: &ToolContext, base: &Path, input: &str, kind: Option<Kind
     if real_inside && written_inside {
         return Target {
             absolute,
+            real,
             resource,
             external: None,
             also,
@@ -280,6 +284,7 @@ pub fn resolve_at(ctx: &ToolContext, base: &Path, input: &str, kind: Option<Kind
         resource,
         external: Some(external),
         absolute,
+        real,
     }
 }
 

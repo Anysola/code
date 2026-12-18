@@ -67,6 +67,7 @@ async fn write(input: &Input, ctx: &ToolContext) -> ToolResult {
     access::refuse_host_key(&target.absolute)?;
     access::refuse_foreign_write(ctx, &target)?;
     access::authorize_external(ctx, &[&target]).await?;
+    mutation::verify_unchanged_target(ctx, &target, &target.real)?;
     let current = match mutation::read_text(&target.absolute).await {
         Ok(file) => Some(file.text),
         Err(ReadFailure::Missing) => None,
@@ -95,7 +96,6 @@ async fn write(input: &Input, ctx: &ToolContext) -> ToolResult {
         content,
         status,
     );
-    let approved_real = crate::config::real_path(&target.absolute);
     ctx.ask(PermissionRequest {
         action: "edit".into(),
         resources: target.resources(),
@@ -108,17 +108,17 @@ async fn write(input: &Input, ctx: &ToolContext) -> ToolResult {
         .locks
         .lock(&mutation::lock_key(&target.absolute).await)
         .await;
-    mutation::verify_unchanged_target(ctx, &target, &approved_real)?;
+    mutation::verify_unchanged_target(ctx, &target, &target.real)?;
     let existing_bom = head_bom(&target.absolute).await.map_err(|_| failed())?;
     let bom = existing_bom == Some(true) || content_bom;
     mutation::write_file_verified(
         &target.absolute,
-        &approved_real,
+        &target.real,
         &mutation::join_bom(content, bom),
     )
     .await
     .map_err(|_| failed())?;
-    let formatted = mutation::format(ctx, &target.absolute, bom).await;
+    let formatted = mutation::format(ctx, &target.absolute, &target.real, bom).await;
     let verb = if existing_bom.is_some() {
         "Wrote"
     } else {

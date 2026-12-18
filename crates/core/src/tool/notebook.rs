@@ -761,6 +761,7 @@ async fn edit(input: &Input, ctx: &ToolContext) -> ToolResult {
         .await;
     access::refuse_foreign_write(ctx, &target)?;
     access::authorize_external(ctx, &[&target]).await?;
+    mutation::verify_unchanged_target(ctx, &target, &target.real)?;
     let original =
         mutation::read_text(&target.absolute)
             .await
@@ -785,7 +786,6 @@ async fn edit(input: &Input, ctx: &ToolContext) -> ToolResult {
     let (said, change) = apply(&mut notebook, input)?;
     let after = notebook.spliced(&original.text, change);
     let preview = FileDiff::new(&target.resource, &original.text, &after, Status::Modified);
-    let approved_real = crate::config::real_path(&target.absolute);
     ctx.ask(PermissionRequest {
         action: "edit".into(),
         resources: target.resources(),
@@ -793,15 +793,15 @@ async fn edit(input: &Input, ctx: &ToolContext) -> ToolResult {
         metadata: json!({ "files": [preview.to_value()] }),
     })
     .await?;
-    mutation::verify_unchanged_target(ctx, &target, &approved_real)?;
+    mutation::verify_unchanged_target(ctx, &target, &target.real)?;
     mutation::write_file_verified(
         &target.absolute,
-        &approved_real,
+        &target.real,
         &mutation::join_bom(&after, original.bom),
     )
     .await
     .map_err(|_| failed())?;
-    let formatted = mutation::format(ctx, &target.absolute, original.bom).await;
+    let formatted = mutation::format(ctx, &target.absolute, &target.real, original.bom).await;
     let after = formatted.as_deref().unwrap_or(&after);
     let file = FileDiff::new(&target.resource, &original.text, after, Status::Modified);
     let mut message = format!("{said} in {}", target.resource);
