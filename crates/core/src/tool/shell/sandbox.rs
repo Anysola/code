@@ -278,8 +278,10 @@ fn build_bwrap_args(
     }
     // Services that start processes outside the sandbox on request: the user's runtime folder
     // (systemd's user manager and D-Bus: `systemd-run --user` runs anything unsandboxed) is
-    // replaced by an empty one, and the container daemons' sockets are hidden. Abstract sockets
-    // (X11) stay reachable unless the network is off too.
+    // replaced by an empty one, and the container daemons' sockets are hidden. X11/Wayland env
+    // vars are cleared and Xauthority cookie files are masked so a sandboxed command cannot
+    // authenticate to a cookie-protected X11 display; an unauthenticated `xhost +local:` abstract
+    // X11 socket remains reachable unless `"network": false`.
     for dir in runtime_dirs() {
         if !root.starts_with(&dir) {
             let dir = dir.to_string_lossy().into_owned();
@@ -299,9 +301,36 @@ fn build_bwrap_args(
             out.extend(["--ro-bind".into(), "/dev/null".into(), real]);
         }
     }
-    out.extend(["--unsetenv".into(), "DBUS_SESSION_BUS_ADDRESS".into()]);
-    // Clear uppercase `NPM_CONFIG_CACHE` so host overrides never shadow `npm_config_cache`.
-    out.extend(["--unsetenv".into(), "NPM_CONFIG_CACHE".into()]);
+    let mut xauth_paths = Vec::new();
+    if let Some(env_xauth) = std::env::var_os("XAUTHORITY").map(PathBuf::from)
+        && env_xauth.is_absolute()
+    {
+        xauth_paths.push(env_xauth);
+    }
+    xauth_paths.push(crate::paths::home_dir().join(".Xauthority"));
+    let mut hidden_xauth = Vec::new();
+    for path in xauth_paths {
+        let real = std::fs::canonicalize(&path).unwrap_or(path);
+        if real.is_absolute()
+            && !hidden_xauth.contains(&real)
+            && std::fs::symlink_metadata(&real)
+                .is_ok_and(|m| !m.is_dir() && !m.file_type().is_symlink())
+        {
+            let text = real.to_string_lossy().into_owned();
+            out.extend(["--ro-bind".into(), "/dev/null".into(), text]);
+            hidden_xauth.push(real);
+        }
+    }
+    for var in [
+        "DBUS_SESSION_BUS_ADDRESS",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        // Clear uppercase `NPM_CONFIG_CACHE` so host overrides never shadow `npm_config_cache`.
+        "NPM_CONFIG_CACHE",
+    ] {
+        out.extend(["--unsetenv".into(), var.into()]);
+    }
     // Redirect temp and toolchain caches into either the persistent per-session cache dir or the
     // private /tmp tmpfs so build tools don't fail trying to write under a read-only $HOME.
     let cache_real = cache_dir
@@ -768,5 +797,32 @@ mod tests {
         );
         assert!(!matches!(code, Some(0) | Some(3)), "{code:?}");
         assert!(!outside.join("here.txt").exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bwrap_args_strip_display_env_and_mask_xauthority() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        let args = build_bwrap_args(
+            "/bin/sh",
+            &["-c".into(), "true".into()],
+            &root,
+            &root,
+            None,
+            true,
+        );
+        for var in [
+            "DBUS_SESSION_BUS_ADDRESS",
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XAUTHORITY",
+        ] {
+            assert!(
+                args.windows(2).any(|w| w[0] == "--unsetenv" && w[1] == var),
+                "missing --unsetenv {var}: {args:?}"
+            );
+        }
     }
 }

@@ -26,6 +26,7 @@ fn sha1_hex(text: &str) -> String {
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
     let output = crate::console::command("git")
+        .args(["-c", "core.fsmonitor=false"])
         .arg("-C")
         .arg(dir)
         .args(args)

@@ -395,6 +395,7 @@ pub const REMOVED: &str =
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let output = crate::console::command("git")
+        .args(["-c", "core.fsmonitor=false"])
         .args(args)
         .current_dir(dir)
         .stdin(std::process::Stdio::null())

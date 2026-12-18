@@ -45,6 +45,7 @@ fn hex(bytes: &[u8]) -> String {
 
 fn git_output(dir: &Path, args: &[&str]) -> Option<String> {
     let output = crate::console::command("git")
+        .args(["-c", "core.fsmonitor=false"])
         .args(args)
         .current_dir(dir)
         .stdin(Stdio::null())
@@ -103,6 +104,7 @@ impl Store {
     fn command(&self, args: &[&str]) -> Command {
         let mut command = crate::console::command("git");
         command
+            .args(["-c", "core.fsmonitor=false"])
             .arg("--git-dir")
             .arg(&self.git_dir)
             .arg("--work-tree")

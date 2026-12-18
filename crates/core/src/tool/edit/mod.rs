@@ -104,6 +104,7 @@ async fn edit(input: &Input, ctx: &ToolContext) -> ToolResult {
     let replaced = matches.apply(source, if replace_all { count } else { 1 });
     let preview = (count == 1 || (count > 1 && replace_all))
         .then(|| json!({ "files": [FileDiff::new(&target.resource, source, &replaced, Status::Modified).to_value()] }));
+    let approved_real = crate::config::real_path(&target.absolute);
     ctx.ask(PermissionRequest {
         action: "edit".into(),
         resources: target.resources(),
@@ -137,11 +138,16 @@ async fn edit(input: &Input, ctx: &ToolContext) -> ToolResult {
         )));
     }
 
+    mutation::verify_unchanged_target(ctx, &target, &approved_real)?;
     let (replacement_bom, after) = mutation::split_bom(&replaced);
     let bom = original.bom || replacement_bom;
-    mutation::write_file(&target.absolute, &mutation::join_bom(after, bom))
-        .await
-        .map_err(|_| failed())?;
+    mutation::write_file_verified(
+        &target.absolute,
+        &approved_real,
+        &mutation::join_bom(after, bom),
+    )
+    .await
+    .map_err(|_| failed())?;
     let formatted = mutation::format(ctx, &target.absolute, bom).await;
     let after = formatted.as_deref().unwrap_or(after);
     let file = FileDiff::new(&target.resource, source, after, Status::Modified);

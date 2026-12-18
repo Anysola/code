@@ -111,6 +111,9 @@ impl<'a> Call<'a> {
     pub(crate) fn run(self) -> Result<Output, Failure> {
         let mut command =
             anysola_core::console::command(anysola_core::which::program(self.program));
+        if self.program == "git" {
+            command.args(["-c", "core.fsmonitor=false"]);
+        }
         command
             .args(self.args)
             .current_dir(self.directory)

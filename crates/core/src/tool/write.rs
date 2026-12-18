@@ -95,6 +95,7 @@ async fn write(input: &Input, ctx: &ToolContext) -> ToolResult {
         content,
         status,
     );
+    let approved_real = crate::config::real_path(&target.absolute);
     ctx.ask(PermissionRequest {
         action: "edit".into(),
         resources: target.resources(),
@@ -107,11 +108,16 @@ async fn write(input: &Input, ctx: &ToolContext) -> ToolResult {
         .locks
         .lock(&mutation::lock_key(&target.absolute).await)
         .await;
+    mutation::verify_unchanged_target(ctx, &target, &approved_real)?;
     let existing_bom = head_bom(&target.absolute).await.map_err(|_| failed())?;
     let bom = existing_bom == Some(true) || content_bom;
-    mutation::write_file(&target.absolute, &mutation::join_bom(content, bom))
-        .await
-        .map_err(|_| failed())?;
+    mutation::write_file_verified(
+        &target.absolute,
+        &approved_real,
+        &mutation::join_bom(content, bom),
+    )
+    .await
+    .map_err(|_| failed())?;
     let formatted = mutation::format(ctx, &target.absolute, bom).await;
     let verb = if existing_bom.is_some() {
         "Wrote"

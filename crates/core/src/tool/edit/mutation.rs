@@ -67,6 +67,64 @@ pub(crate) async fn read_text(path: &Path) -> Result<TextFile, ReadFailure> {
     })
 }
 
+/// Re-verifies that `target` still resolves to the exact real path that was approved before
+/// `ctx.ask` returned, and still satisfies host-key and foreign-write guards. Prevents a
+/// concurrent process (such as a sandboxed shell command) from swapping a file or parent
+/// directory to a symlink outside the approved target while the permission prompt is open.
+pub(crate) fn verify_unchanged_target(
+    ctx: &super::super::ToolContext,
+    target: &super::super::access::Target,
+    approved_real: &Path,
+) -> Result<(), super::super::ToolError> {
+    let current_real = crate::config::real_path(&target.absolute);
+    if current_real != approved_real {
+        return Err(super::super::ToolError::execution(format!(
+            "Target path changed while waiting for approval: {}",
+            target.resource
+        )));
+    }
+    super::super::access::refuse_host_key(&target.absolute)?;
+    super::super::access::refuse_foreign_write(ctx, target)?;
+    Ok(())
+}
+
+/// Writes `content` only if `path` still resolves to `expected_real`, creating missing parent
+/// directories only after checking that the real path has not been redirected.
+pub(crate) async fn write_file_verified(
+    path: &Path,
+    expected_real: &Path,
+    content: &str,
+) -> std::io::Result<()> {
+    if crate::config::real_path(path) != expected_real {
+        return Err(std::io::Error::new(
+            ErrorKind::PermissionDenied,
+            "target path changed before write",
+        ));
+    }
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    let path_owned = path.to_path_buf();
+    let expected = expected_real.to_path_buf();
+    let content = content.to_string();
+    tokio::task::spawn_blocking(move || {
+        if crate::config::real_path(&path_owned) != expected {
+            return Err(std::io::Error::new(
+                ErrorKind::PermissionDenied,
+                "target path changed before write",
+            ));
+        }
+        let target = match std::fs::canonicalize(&path_owned) {
+            Ok(target) => target,
+            Err(error) if is_missing(&error) => path_owned,
+            Err(error) => return Err(error),
+        };
+        replace(&target, content.as_bytes())
+    })
+    .await
+    .map_err(std::io::Error::other)?
+}
+
 /// Writes `content`, creating missing parent directories. The bytes go to a temporary file next
 /// to the target that then replaces it, so an interrupted write never leaves a truncated file; a
 /// symlink keeps pointing at the replaced file and that file keeps its permissions.
@@ -202,5 +260,29 @@ mod tests {
         assert_eq!(join_bom("\u{FEFF}\u{FEFF}a", true), "\u{FEFF}a");
         assert_eq!(join_bom("\u{FEFF}a", false), "a");
         assert_eq!(join_bom("a", true), "\u{FEFF}a");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn write_file_verified_refuses_symlink_swap() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        let outside = dir.path().join("outside.txt");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(&outside, "keep").unwrap();
+        let target = project.join("file.txt");
+        std::fs::write(&target, "before").unwrap();
+
+        let approved_real = crate::config::real_path(&target);
+        // Simulate a concurrent process swapping the approved file to a symlink outside the project.
+        std::fs::remove_file(&target).unwrap();
+        symlink(&outside, &target).unwrap();
+
+        let err = write_file_verified(&target, &approved_real, "overwrite")
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
     }
 }

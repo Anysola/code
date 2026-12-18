@@ -175,6 +175,7 @@ fn canonical(directory: &Path) -> Option<PathBuf> {
 
 pub(crate) async fn git(cwd: &Path, args: &[&std::ffi::OsStr]) -> Result<String, String> {
     let output = crate::console::tokio_command("git")
+        .args(["-c", "core.fsmonitor=false"])
         .args(args)
         .current_dir(cwd)
         .stdin(std::process::Stdio::null())
@@ -209,6 +210,7 @@ async fn toplevel(directory: &Path) -> Option<PathBuf> {
 pub(crate) fn git_sync(cwd: &Path, args: &[&str], env: &[(&str, &Path)]) -> Result<String, String> {
     let mut command = crate::console::command("git");
     command
+        .args(["-c", "core.fsmonitor=false"])
         .args(args)
         .current_dir(cwd)
         .stdin(std::process::Stdio::null());
