@@ -4,6 +4,16 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.11.1
+
+- **Approved changes land where you approved them:** an edit, write or notebook change is written only if its file
+  still resolves to the path you were shown; if the path is swapped for a link elsewhere while the approval waits,
+  the change is refused.
+- **Linux sandbox keeps the display out:** commands in the sandbox no longer get `DISPLAY`, `WAYLAND_DISPLAY`,
+  `XAUTHORITY` or the X11 cookie file.
+- **A repository's `core.fsmonitor` no longer runs:** the app's own git calls (project, review, snapshots,
+  worktrees) turn it off, so opening a repository can't start a program it names.
+
 ## 1.11.0
 
 - **Open in Code from Chat:** "Open in Code" in Anysola Chat now opens the desktop app (Windows and Linux register
