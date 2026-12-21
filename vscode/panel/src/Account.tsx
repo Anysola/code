@@ -79,7 +79,7 @@ function Resets({ account }: { account: Live }) {
   }
   return (
     <Group title="Saved resets">
-      {bank.length === 0 && <Row label="No saved resets" hint="Using one clears your limit at once" />}
+      {bank.length === 0 && <Row label="No saved resets" />}
       {bank.map((r) => (
         <Row key={r.id} label={r.scope === "both" ? "Resets 5-hour and weekly limits" : "Resets the 5-hour limit"} hint={(r.expiresAt ? `Expires ${day(Date.parse(r.expiresAt))}` : "Doesn't expire") + (r.keptBecause ? " · Kept for later" : "")} />
       ))}

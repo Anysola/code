@@ -462,7 +462,7 @@ function starterPwsh(choice: ShellChoice, shells: Shells): boolean | null {
  * Three hooks people start with. On Windows each names the shell it is written for, so it keeps
  * running there whatever the default becomes; elsewhere every default shell reads the same.
  */
-function starters(shells: Shells): { label: string; hint: string; draft: Omit<Draft, "id"> }[] {
+function starters(shells: Shells): { label: string; hint?: string; draft: Omit<Draft, "id"> }[] {
   const pwsh = isPowerShell(shells.path)
   const shell = shells.windows ? (pwsh ? "powershell" : "bash") : null
   const draft = (starter: StarterId, event: HookEvent, matcher: string | null) => ({
@@ -477,12 +477,10 @@ function starters(shells: Shells): { label: string; hint: string; draft: Omit<Dr
     { label: "Block a command", hint: "Stop the agent from force-pushing with git", draft: draft("block", "PreToolUse", "Bash") },
     {
       label: "Check the code after every edit",
-      hint: "Run the linter after each file change and tell the agent what it found",
       draft: draft("lint", "PostToolUse", "Edit|Write"),
     },
     {
       label: "Don’t finish until tests pass",
-      hint: "Run the tests when the agent finishes, and keep it working while they fail",
       draft: draft("test", "Stop", null),
     },
   ]
@@ -493,8 +491,7 @@ function Empty({ adding, shells, onAdd }: { adding: boolean; shells: Shells; onA
     <>
       <div className="flex min-h-12 items-center gap-4 px-4 py-3">
         <p className="text-dense min-w-0 flex-1 text-muted">
-          A hook runs a command of yours at a set moment, such as before every shell command, and can stop the agent or
-          tell it what went wrong.
+          A hook runs a command of yours at a set moment, such as before every shell command.
         </p>
         {!adding && (
           <button onClick={() => onAdd()} className={btn("secondary", "sm", "shrink-0")}>
@@ -511,7 +508,7 @@ function Empty({ adding, shells, onAdd }: { adding: boolean; shells: Shells; onA
         >
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-sm">{s.label}</span>
-            <span className="text-dense text-muted">{s.hint}</span>
+            {s.hint && <span className="text-dense text-muted">{s.hint}</span>}
           </span>
           <ChevronRight className="size-3.5 shrink-0 text-muted group-hover:text-foreground" />
         </button>

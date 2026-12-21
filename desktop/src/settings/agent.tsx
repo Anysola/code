@@ -123,9 +123,6 @@ function Permissions({ directory }: { directory: string }) {
     <>
       <section className="flex flex-col gap-2 px-1">
         <h2 className="text-2xs font-medium tracking-wide text-muted">Modes</h2>
-        <p className="text-dense text-muted">
-          You choose the mode in the message box. It decides what the agent may do without asking you first.
-        </p>
         <dl className="text-dense grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
           {MODES.map(([name, text]) => (
             <Fragment key={name}>
@@ -511,7 +508,7 @@ function Commands({ directory }: { directory: string }) {
         const files = s.commands.filter((c) => c.origin !== "builtin" && c.origin !== "mcp" && c.origin !== "app")
         return (
           <>
-            <Group label="The app’s own" note="These run in the window and never reach the model.">
+            <Group label="The app’s own">
               {APP_COMMANDS.map((c) => (
                 <CommandRow key={c.name} name={c.name} description={c.detail} />
               ))}
@@ -592,11 +589,7 @@ function Personal() {
         <Group
           label="Personal instructions"
           aside={<OpenPath path={p.path} small />}
-          note={
-            <>
-              <span className="font-mono">{tilde(p.path)}</span>. Applies to every folder.
-            </>
-          }
+          note={<span className="font-mono">{tilde(p.path)}</span>}
         >
           <div className="flex flex-col gap-2.5 p-3">
             <textarea
@@ -716,10 +709,7 @@ function InEffect({ directory }: { directory: string }) {
 function Repositories({ list, busy, retry }: { list: Repository[]; busy: boolean; retry: () => void }) {
   if (list.length === 0) return null
   return (
-    <Group
-      label="Repositories the agent can read"
-      note="Downloaded when you open this folder; each copy is updated at most once a day."
-    >
+    <Group label="Repositories the agent can read">
       {list.map((r) => (
         <Row
           key={r.name}
@@ -813,10 +803,7 @@ function Advanced({ directory }: { directory: string }) {
               <ConfigToggle id="todo" label="Task list" hint={over("todo") ?? "The agent keeps a list of steps for longer work"} checked={c.todo} onChange={(todo) => change({ todo })} />
               <Row
                 label="Subagent levels"
-                hint={
-                  over("subagentDepth") ??
-                  "The agent can hand parts of a task to subagents. More levels let subagents start their own."
-                }
+                hint={over("subagentDepth") ?? "More levels let subagents start their own"}
               >
                 <Segmented
                   label="Subagent levels"

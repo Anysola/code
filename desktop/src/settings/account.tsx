@@ -230,7 +230,7 @@ function Bank({ account }: { account: Live }) {
   const { held, next, waiting } = savedResets(account)
   return (
     <Group label="Saved resets" aside={held.length > 0 ? `${held.length} saved` : undefined}>
-      {held.length === 0 && <Row label="No saved resets" hint="Using one clears your limit at once" />}
+      {held.length === 0 && <Row label="No saved resets" />}
       {held.map((r) => (
         <Row
           key={r.id}
@@ -383,7 +383,7 @@ export function BillingSection() {
         <Expired />
       ) : (
         <>
-            <Group note="Payments happen on account.anysola.com. The app never asks for card details.">
+            <Group>
               <Row label="Plan" hint={account && !limitsView(account).windows ? undefined : "Chat and Code share a 5-hour and a weekly limit"}>
                 <Value>{account ? plan(account) : "…"}</Value>
               </Row>

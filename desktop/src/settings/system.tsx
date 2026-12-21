@@ -127,7 +127,7 @@ function ApplicationId({ value, onChange }: { value: string | null; onChange: (v
     if ((v || null) !== value) onChange(v || null)
   }
   return (
-    <Group note="Optional. Leave it empty to show Anysola Code’s own card. An application of yours from the Discord Developer Portal shows its name instead.">
+    <Group note="Optional. Shows your own Discord application’s name instead of Anysola Code’s.">
       <Row
         label="Your own application ID"
         hint={bad ? <span className="text-danger">Only digits: it’s the number the Developer Portal shows.</span> : undefined}

@@ -238,7 +238,7 @@ export function AppearanceSection() {
               options={[
                 { id: "dark", label: "Dark" },
                 { id: "light", label: "Light" },
-                { id: "system", label: "System", title: "Follows your system’s light or dark setting" },
+                { id: "system", label: "System" },
               ]}
             />
           </Row>
@@ -269,7 +269,7 @@ export function AppearanceSection() {
         </Row>
       </Group>
       <Group>
-        <Row label="Wrap long lines in code" hint="Diffs and code blocks; off, they scroll sideways" id="wrap-code">
+        <Row label="Wrap long lines in code" id="wrap-code">
           <Toggle labelledBy="wrap-code" checked={a.wrapCode} onChange={(wrapCode) => set({ wrapCode })} />
         </Row>
         <Row
@@ -304,7 +304,7 @@ export function ConversationSection() {
   const set = (patch: Partial<Prefs["conversation"]>) => void setPref("conversation", patch)
   return (
     <Section title="Conversation">
-      <Group label="Shown at first" note="Each opens on click and stays as you leave it.">
+      <Group label="Shown at first">
         <Row label="File changes">
           <Segmented
             label="File changes"
@@ -340,7 +340,7 @@ export function ConversationSection() {
         </Row>
         <Row
           label="Shorten long messages and code"
-          hint="Cuts messages over 10 lines and code over 24 lines, with Show all"
+          hint="Messages over 10 lines, code over 24"
           id="shorten"
         >
           <Toggle labelledBy="shorten" checked={c.shorten} onChange={(shorten) => set({ shorten })} />

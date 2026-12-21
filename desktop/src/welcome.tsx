@@ -171,34 +171,29 @@ export function Home() {
 // A new session
 // ---------------------------------------------------------------------------
 
-type Starter = { label: string; detail: string; text: string }
+type Starter = { label: string; text: string }
 
 function starters(git: boolean): Starter[] {
   return [
     {
       label: "Explain this project",
-      detail: "How it’s organized and where to start",
       text: "Explain how this project is organized: the main parts, how they fit together, and where I should start reading.",
     },
     {
       label: "Find and fix a failing test",
-      detail: "Runs the tests, then fixes what fails",
       text: "Run the tests, find one that fails, and fix it. Tell me what was wrong.",
     },
     {
       label: "Write instructions for the agent",
-      detail: "/init creates AGENTS.md: commands, rules",
       text: "/init",
     },
     git
       ? {
           label: "Review my uncommitted changes",
-          detail: "Bugs and risks in what changed",
           text: "/review",
         }
       : {
           label: "Suggest improvements",
-          detail: "A short list, nothing changed yet",
           text: "Look through this project and suggest the three improvements that would help most. Don’t change anything yet.",
         },
   ]
@@ -215,11 +210,7 @@ export function NewSessionStart({ open }: { open: Open }) {
     <div className="flex flex-col gap-5 pt-[clamp(0rem,calc(100vh-34rem),22rem)]">
       <div className="flex flex-col gap-1 px-1">
         <h2 className="text-sm font-medium">{own ? "No project" : folderName(open.directory)}</h2>
-        <p className="text-dense text-muted">
-          {own
-            ? "This session works in the app’s own folder. Open a folder to work on a project."
-            : "Ask for anything in this folder, or start with one of these."}
-        </p>
+        {own && <p className="text-dense text-muted">This session works in the app’s own folder. Open a folder to work on a project.</p>}
       </div>
       {own ? (
         <div>
@@ -239,10 +230,9 @@ export function NewSessionStart({ open }: { open: Open }) {
                   document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')?.focus()
                 )
               }}
-              className="flex min-w-0 flex-col items-start gap-0.5 rounded-xl bg-surface px-3.5 py-2.5 text-left transition-colors hover:bg-default/60 focus-visible:status-focused-field"
+              className="flex min-w-0 items-center rounded-xl bg-surface px-3.5 py-2.5 text-left transition-colors hover:bg-default/60 focus-visible:status-focused-field"
             >
               <span className="w-full truncate text-sm">{s.label}</span>
-              <span className="text-2xs w-full truncate text-muted">{s.detail}</span>
             </button>
           ))}
         </div>

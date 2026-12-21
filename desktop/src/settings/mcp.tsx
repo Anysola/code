@@ -124,7 +124,7 @@ function Servers({ directory }: { directory: string }) {
             {servers.length === 0 ? (
               <div className="flex min-h-12 items-center gap-4 px-4 py-3">
                 <p className="text-dense min-w-0 flex-1 text-muted">
-                  A server gives the agent more tools. Yours are kept in <span className="font-mono">{CONFIG_FILE}</span>.
+                  A server gives the agent more tools.
                 </p>
                 {!adding && (
                   <button onClick={() => setAdding(true)} className={btn("secondary", "sm", "shrink-0")}>
