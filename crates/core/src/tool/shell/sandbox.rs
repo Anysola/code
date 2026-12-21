@@ -139,14 +139,132 @@ fn xauthority_masks(candidates: &[PathBuf]) -> Vec<PathBuf> {
     masked
 }
 
-/// Returns the `bwrap` binary path if bubblewrap is installed and functional on this machine.
+/// Landlock scoping (Linux 6.12+, Landlock ABI 6) for `bwrap` and everything it starts: a sandboxed
+/// command cannot connect to an abstract Unix socket created outside the sandbox. With the network
+/// open the sandbox shares the host's network namespace, where abstract sockets live: an
+/// unauthenticated X11 display (`xhost +local:`), an abstract D-Bus session bus and similar
+/// services would otherwise run anything the command asks outside the sandbox. Sockets the
+/// sandboxed command creates itself stay usable. Applied by `console::command`/`tokio_command` to
+/// every spawn of the `bwrap` that `bwrap_path` found, so no caller of `wrap` can forget it; a
+/// failure to apply it fails the spawn (the command is not run). Not applied where the kernel is
+/// older than 6.12, Landlock is not enabled at boot, or `bwrap` is setuid (`no_new_privs` would stop
+/// it from starting): there these sockets stay reachable unless `"network": false`.
+#[cfg(target_os = "linux")]
+pub mod scope {
+    use std::path::Path;
+    use std::sync::OnceLock;
+
+    const CREATE_RULESET_VERSION: libc::c_uint = 1;
+    const SCOPE_ABSTRACT_UNIX_SOCKET: u64 = 1;
+
+    /// `struct landlock_ruleset_attr` as of ABI 6.
+    #[repr(C)]
+    struct RulesetAttr {
+        handled_access_fs: u64,
+        handled_access_net: u64,
+        scoped: u64,
+    }
+
+    /// The kernel's Landlock ABI version (0 when Landlock is missing or disabled), asked once.
+    pub fn abi() -> i64 {
+        static ABI: OnceLock<i64> = OnceLock::new();
+        *ABI.get_or_init(|| {
+            // SAFETY: the version query reads no memory (NULL attribute, size 0).
+            let v = unsafe {
+                libc::syscall(
+                    libc::SYS_landlock_create_ruleset,
+                    std::ptr::null::<RulesetAttr>(),
+                    0usize,
+                    CREATE_RULESET_VERSION,
+                )
+            };
+            (v as i64).max(0)
+        })
+    }
+
+    /// Whether spawns of `bwrap` at `bwrap` get the abstract-socket scope.
+    pub fn applies(bwrap: &Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        abi() >= 6 && std::fs::metadata(bwrap).is_ok_and(|m| m.permissions().mode() & 0o4000 == 0)
+    }
+
+    /// Runs in the forked child before `exec` (only raw syscalls: async-signal-safe).
+    fn restrict() -> std::io::Result<()> {
+        let attr = RulesetAttr {
+            handled_access_fs: 0,
+            handled_access_net: 0,
+            scoped: SCOPE_ABSTRACT_UNIX_SOCKET,
+        };
+        // SAFETY: plain syscalls on a valid, live attribute struct and the fd they return.
+        unsafe {
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let fd = libc::syscall(
+                libc::SYS_landlock_create_ruleset,
+                &attr as *const RulesetAttr,
+                std::mem::size_of::<RulesetAttr>(),
+                0u32,
+            );
+            if fd < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let fd = fd as libc::c_int;
+            let done = libc::syscall(libc::SYS_landlock_restrict_self, fd, 0u32);
+            let error = std::io::Error::last_os_error();
+            libc::close(fd);
+            if done != 0 {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// Scopes a `std` command that starts `bwrap` (see the module).
+    pub fn std(command: &mut std::process::Command) {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: `restrict` only makes raw syscalls.
+        unsafe {
+            command.pre_exec(restrict);
+        }
+    }
+
+    /// Scopes a `tokio` command that starts `bwrap` (see the module).
+    pub fn tokio(command: &mut tokio::process::Command) {
+        // SAFETY: `restrict` only makes raw syscalls.
+        unsafe {
+            command.pre_exec(restrict);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+static BWRAP: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// Whether `program` is the `bwrap` that `bwrap_path` found and its spawns get the Landlock scope
+/// (`scope`). Never starts the `bwrap_path` probe itself: `wrap` has run it before any spawn of
+/// `bwrap`, and other programs must not start it.
+#[cfg(target_os = "linux")]
+pub(crate) fn scoped_bwrap(program: &std::ffi::OsStr) -> bool {
+    BWRAP
+        .get()
+        .and_then(|found| found.as_deref())
+        .is_some_and(|bwrap| bwrap.as_os_str() == program && scope::applies(bwrap))
+}
+
+/// Returns the `bwrap` binary path if bubblewrap is installed and functional on this machine
+/// (started the way commands will be, under the Landlock scope where it applies).
 #[cfg(target_os = "linux")]
 pub fn bwrap_path() -> Option<&'static Path> {
-    static BWRAP: OnceLock<Option<PathBuf>> = OnceLock::new();
     BWRAP
         .get_or_init(|| {
-            let bin = crate::which::which("bwrap")?;
-            let ok = std::process::Command::new(&bin)
+            // Absolute and real, so the setuid check and every spawn see the same binary.
+            let bin = std::fs::canonicalize(crate::which::which("bwrap")?).ok()?;
+            let mut probe = std::process::Command::new(&bin);
+            if scope::applies(&bin) {
+                scope::std(&mut probe);
+            }
+            let ok = probe
                 .args([
                     "--ro-bind",
                     "/",
@@ -306,8 +424,9 @@ fn build_bwrap_args(
     // (systemd's user manager and D-Bus: `systemd-run --user` runs anything unsandboxed) is
     // replaced by an empty one, and the container daemons' sockets are hidden. X11/Wayland env
     // vars are cleared and Xauthority cookie files are masked so a sandboxed command cannot
-    // authenticate to a cookie-protected X11 display; an unauthenticated `xhost +local:` abstract
-    // X11 socket remains reachable unless `"network": false`.
+    // authenticate to a cookie-protected X11 display. Abstract sockets (an `xhost +local:` X11
+    // display, an abstract D-Bus bus) are out of reach under the Landlock scope (`scope`, Linux
+    // 6.12+); on older kernels they remain reachable unless `"network": false`.
     for dir in runtime_dirs() {
         if !root.starts_with(&dir) {
             let dir = dir.to_string_lossy().into_owned();

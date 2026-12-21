@@ -22,24 +22,36 @@ pub fn no_console() -> bool {
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// `std::process::Command::new` that opens no console window when this process has none.
+/// On Linux a spawn of the shell sandbox's `bwrap` also gets its Landlock scope
+/// (`sandbox::scope`).
 pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
-    #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut command = std::process::Command::new(program);
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(unused_mut))]
+    let mut command = std::process::Command::new(&program);
     #[cfg(windows)]
     if no_console() {
         use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
     }
+    #[cfg(target_os = "linux")]
+    if crate::tool::shell::sandbox::scoped_bwrap(program.as_ref()) {
+        crate::tool::shell::sandbox::scope::std(&mut command);
+    }
     command
 }
 
 /// `tokio::process::Command::new` that opens no console window when this process has none.
+/// On Linux a spawn of the shell sandbox's `bwrap` also gets its Landlock scope
+/// (`sandbox::scope`).
 pub fn tokio_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
-    #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut command = tokio::process::Command::new(program);
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(unused_mut))]
+    let mut command = tokio::process::Command::new(&program);
     #[cfg(windows)]
     if no_console() {
         command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(target_os = "linux")]
+    if crate::tool::shell::sandbox::scoped_bwrap(program.as_ref()) {
+        crate::tool::shell::sandbox::scope::tokio(&mut command);
     }
     command
 }

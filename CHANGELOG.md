@@ -4,6 +4,14 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.11.2
+
+- **Linux sandbox closes local display and bus sockets:** on Linux 6.12 and later, a sandboxed command can no longer
+  connect to abstract sockets outside the sandbox, such as an X11 display opened to every local client
+  (`xhost +local:`) or an abstract D-Bus session bus, even with the network on. Sockets the command opens itself
+  still work. On older kernels, with Landlock off, or with a setuid bubblewrap these stay reachable unless
+  `"network": false`.
+
 ## 1.11.1
 
 - **Approved changes land where you approved them:** an edit, write or notebook change is written only if its file

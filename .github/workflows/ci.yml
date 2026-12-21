@@ -96,6 +96,13 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           echo "ANYSOLA_REQUIRE_BWRAP=1" >> "$GITHUB_ENV"
+          # Landlock scoping (abstract sockets) needs Linux 6.12+ with Landlock enabled: where the
+          # kernel has it, a skipped scope test is a failure.
+          lsm="$(cat /sys/kernel/security/lsm 2>/dev/null || true)"
+          echo "kernel $(uname -r), LSMs: $lsm"
+          if printf '%s\n' "$(uname -r)" 6.12 | sort -V -C -r && [[ ",$lsm," == *",landlock,"* ]]; then
+            echo "ANYSOLA_REQUIRE_LANDLOCK_SCOPE=1" >> "$GITHUB_ENV"
+          fi
 
       - name: Agent (clippy)
         run: cargo clippy --locked --workspace --all-targets -- -D warnings

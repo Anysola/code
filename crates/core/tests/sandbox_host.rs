@@ -1,18 +1,23 @@
 //! A sandboxed command can't reach the VS Code host: its key (`host.json`) reads as empty and its
 //! socket (in the data folder, or wherever `host.json` says) can't be connected to, while the same
-//! command outside the sandbox can. Runs bwrap for real; skipped where it can't start, unless
+//! command outside the sandbox can; neither can an abstract socket (an `xhost +local:` X11 display)
+//! where the kernel has Landlock scoping (6.12+). Runs bwrap for real; skipped where it can't start, unless
 //! `ANYSOLA_REQUIRE_BWRAP=1` (CI) makes that a failure. From the 1.8.0 review.
 #![cfg(target_os = "linux")]
 
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::SocketAddr;
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::Command;
 
-use anysola_core::tool::shell::sandbox::{SandboxConfig, bwrap_path, wrap};
+use anysola_core::tool::shell::sandbox::{SandboxConfig, bwrap_path, scope, wrap};
 
 const CONNECT: &str = "import socket, sys\n\
+p = sys.argv[1]\n\
+p = '\\0' + p[1:] if p.startswith('@') else p\n\
 s = socket.socket(socket.AF_UNIX)\n\
-s.connect(sys.argv[1])\n";
+s.connect(p)\n";
 
 fn connects(sandboxed: bool, root: &Path, socket: &Path) -> bool {
     let args = vec![
@@ -26,7 +31,8 @@ fn connects(sandboxed: bool, root: &Path, socket: &Path) -> bool {
     };
     let (program, args, active) = wrap("python3", args, root, root, None, cfg).unwrap();
     assert_eq!(active, sandboxed);
-    Command::new(program)
+    // The app's own spawn path: it adds the Landlock scope to `bwrap`.
+    anysola_core::console::command(program)
         .args(args)
         .current_dir(root)
         .stderr(std::process::Stdio::null())
@@ -85,7 +91,28 @@ fn a_sandboxed_command_cannot_reach_the_vscode_host() {
     )
     .unwrap();
 
-    for socket in [&in_data, &named, &service] {
+    // An X11 display that lets any local client in (`xhost +local:`) listens on an abstract socket.
+    let abstract_name = format!("anysola-x11-{}", std::process::id());
+    let _x =
+        UnixListener::bind_addr(&SocketAddr::from_abstract_name(abstract_name.as_bytes()).unwrap())
+            .unwrap();
+    let display = std::path::PathBuf::from(format!("@{abstract_name}"));
+    let mut sockets = vec![&in_data, &named, &service];
+    // As in production: scoped where the kernel has Landlock ABI 6 and bwrap is not setuid.
+    if scope::applies(bwrap_path().unwrap()) {
+        sockets.push(&display);
+    } else {
+        assert!(
+            std::env::var("ANYSOLA_REQUIRE_LANDLOCK_SCOPE").as_deref() != Ok("1"),
+            "ANYSOLA_REQUIRE_LANDLOCK_SCOPE=1 but the scope does not apply (ABI {})",
+            scope::abi()
+        );
+        eprintln!(
+            "Landlock scope does not apply here (ABI {}): abstract socket case skipped",
+            scope::abi()
+        );
+    }
+    for socket in sockets {
         assert!(
             connects(false, &project, socket),
             "unsandboxed, {} connects (else the test proves nothing)",
@@ -112,7 +139,10 @@ fn a_sandboxed_command_cannot_reach_the_vscode_host() {
         },
     )
     .unwrap();
-    let out = Command::new(program).args(args).output().unwrap();
+    let out = anysola_core::console::command(program)
+        .args(args)
+        .output()
+        .unwrap();
     assert!(
         !String::from_utf8_lossy(&out.stdout).contains("kkkk"),
         "BREAK: the sandbox showed host.json"

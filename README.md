@@ -129,9 +129,11 @@ scheduled `{run}` checks, and ``!`cmd` `` template placeholders in a private PID
 (`--unshare-pid --new-session`) with `/` read-only and only the session's folder (its worktree, or the main folder,
 with `.git` itself mounted read-only so it cannot be edited, removed, or renamed) plus a per-session cache folder
 (`XDG_CACHE_HOME`, `npm_config_cache`, `PIP_CACHE_DIR`, `GOCACHE`, `GOMODCACHE`, `UV_CACHE_DIR`, `TMPDIR`, cleaned
-up when the session is deleted) writable. Reads and the network stay open unless `"network": false`, and because
-`.git` is read-only `git add`/`commit` don't work inside the sandbox. Everything else that runs commands stays
-outside it: hooks, formatters, LSP servers, MCP servers, your own `!` commands, the worktree setup command, and the
+up when the session is deleted) writable. On Linux 6.12 and later it also cannot connect to abstract sockets
+outside it (an X11 display opened with `xhost +local:`, an abstract D-Bus bus); on older kernels, with Landlock off,
+or with a setuid bubblewrap those stay reachable unless `"network": false`. Reads and the network stay open unless
+`"network": false`, and because `.git` is read-only `git add`/`commit` don't work inside the sandbox. Everything
+else that runs commands stays outside it: hooks, formatters, LSP servers, MCP servers, your own `!` commands, the worktree setup command, and the
 embedded terminal. When it is on but can't start (bubblewrap missing, user namespaces restricted, or not Linux),
 commands are refused instead of run unconfined.
 
