@@ -559,7 +559,7 @@ pub(crate) fn info(core: &Core, row: Option<&SessionRow>) -> Value {
         });
     let current = reference
         .as_ref()
-        .and_then(|r| loaded.models.iter().find(|m| m.id == r.id));
+        .and_then(|r| anysola_core::model::find(&loaded.models, &r.id));
     let models: Vec<Value> = loaded
         .models
         .iter()

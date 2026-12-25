@@ -101,10 +101,9 @@ fn resolve_model(shared: &Shared, input: &str) -> Result<ModelRef> {
     })?;
     let label = reference.label();
     let loaded = shared.loaded();
-    let model = loaded
-        .models
-        .iter()
-        .find(|m| reference.provider == crate::model::PROVIDER && m.id == reference.id)
+    let model = Some(&reference)
+        .filter(|r| r.provider == crate::model::PROVIDER)
+        .and_then(|r| crate::model::find(&loaded.models, &r.id))
         .ok_or_else(|| {
             execution(format!(
                 "Model \"{label}\" is not available. Use the models tool to see what is available."

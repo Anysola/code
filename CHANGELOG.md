@@ -9,6 +9,8 @@ branch.
 - **A plan bought in the browser shows at once:** desktop and VS Code read the account again when you come back to the
   window, so the "runs on a Pro or Team plan" note goes without a restart.
 - **Desktop says why sending won't work without a plan:** the reason and "See plans" now show over the message box too.
+- **Sessions follow a replaced model:** a session, default or subagent set to a model that a newer one replaced (Sonnet
+  5.5 by Sonnet 5.6) goes on with the newer one instead of asking you to pick again.
 
 ## 1.11.2
 

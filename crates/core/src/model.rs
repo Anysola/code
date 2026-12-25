@@ -293,11 +293,26 @@ pub enum ModelError {
     Variant(String, String),
 }
 
+/// The listed model an id stands for: itself, else the newest later release of the same family and major version. A
+/// session, setting or subagent pinned to a model that a newer one replaced goes on with that one.
+pub fn find<'a>(models: &'a [Model], id: &str) -> Option<&'a Model> {
+    if let Some(model) = models.iter().find(|m| m.id == id) {
+        return Some(model);
+    }
+    let (family, major, minor) = claude_version(id)?;
+    models
+        .iter()
+        .filter_map(|m| claude_version(&m.id).map(|version| (version, m)))
+        .filter(|((f, ma, mi), _)| *f == family && *ma == major && *mi > minor)
+        .max_by_key(|((_, _, mi), _)| *mi)
+        .map(|(_, m)| m)
+}
+
 /// Resolves a reference against the catalog.
 pub fn resolve(models: &[Model], reference: &ModelRef) -> Result<Model, ModelError> {
-    let model = models
-        .iter()
-        .find(|m| reference.provider == PROVIDER && m.id == reference.id)
+    let model = Some(reference)
+        .filter(|r| r.provider == PROVIDER)
+        .and_then(|r| find(models, &r.id))
         .ok_or_else(|| ModelError::Unavailable(reference.label()))?;
     if let Some(variant) = &reference.variant
         && model.variant(variant).is_none()
@@ -346,6 +361,37 @@ mod tests {
             Some(("haiku".into(), 4, 5))
         );
         assert_eq!(claude_version("auto"), None);
+    }
+
+    #[test]
+    fn a_replaced_model_resolves_to_its_successor() {
+        let listed = |ids: &[&str]| -> Vec<Model> {
+            ids.iter()
+                .map(|id| Model::from_config(id, &json!({})))
+                .collect()
+        };
+        let id = |models: &[Model], reference: &str| {
+            resolve(models, &ModelRef::parse(reference).unwrap())
+                .ok()
+                .map(|m| m.id)
+        };
+        let now = listed(&["auto", "claude-haiku-5-5", "claude-sonnet-5-6"]);
+        assert_eq!(
+            id(&now, "anysola/claude-sonnet-5-5").as_deref(),
+            Some("claude-sonnet-5-6")
+        );
+        // Still listed: the pinned one stays.
+        let both = listed(&["claude-sonnet-5-5", "claude-sonnet-5-6"]);
+        assert_eq!(
+            id(&both, "anysola/claude-sonnet-5-5").as_deref(),
+            Some("claude-sonnet-5-5")
+        );
+        // Never another family, another major version, an older release or another provider.
+        assert_eq!(id(&now, "anysola/claude-opus-5-5"), None);
+        assert_eq!(id(&now, "anysola/claude-sonnet-4-6"), None);
+        assert_eq!(id(&now, "anysola/claude-sonnet-5-7"), None);
+        assert_eq!(id(&now, "other/claude-sonnet-5-5"), None);
+        assert_eq!(id(&now, "anysola/gone"), None);
     }
 
     #[test]
