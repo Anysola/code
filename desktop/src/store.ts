@@ -53,6 +53,7 @@ import {
   type WorktreeInfo,
 } from "./bridge"
 import { getPrefs, loadPrefs, onPrefsFailure, setPref } from "./prefs"
+import { waitsForPlan } from "./tokens"
 import { revealing } from "./reveal"
 import { folderKey, onBeforeClose, runBeforeClose, sameFolder } from "./ui"
 
@@ -737,6 +738,25 @@ export async function loadAccount() {
     set({ offline: true })
   }
 }
+
+let planReading = false
+
+/** Back from the browser, where a plan may have been bought: the account is read again while it is what stops Code. */
+async function rereadPlan() {
+  if (state.auth !== "signed-in" || planReading) return
+  const signed = () => (state.account && !state.account.expired ? state.account : null)
+  const refused = () => state.open?.status.kind === "failed" && state.open.status.errorKind === "access"
+  if (!waitsForPlan(signed(), refused())) return
+  planReading = true
+  try {
+    await loadAccount()
+  } finally {
+    planReading = false
+  }
+  // The refusal was the old account's: its banner goes once the plan is there.
+  if (!state.offline && refused() && signed() && !waitsForPlan(signed(), false)) setOpen({ status: { kind: "idle" } })
+}
+if (typeof window !== "undefined") window.addEventListener("focus", () => void rereadPlan())
 
 /** The offline banner's Retry: reads the account again, and sends again a message that failed for it. */
 export async function retryConnection() {

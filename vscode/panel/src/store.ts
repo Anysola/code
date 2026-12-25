@@ -31,8 +31,9 @@ import type {
   View,
 } from "../../../desktop/src/bridge"
 import { samePath } from "../../extension/src/paths.ts"
+import { waitsForPlan } from "../../../desktop/src/tokens"
 import { mentionOf, type DraftKind } from "./logic"
-import { confirm, hello, invoke, onAuthChanged, onContext, onCore, onDraftImages, onFocus, onHostState, onMention, onNav, onSessions, onSettings, openUrl, rememberImages, saveState, savedState, type EditorContext, type HostState, type Nav, type Settings } from "./host"
+import { confirm, hello, invoke, onAuthChanged, onContext, onCore, onDraftImages, onFocus, onHostState, onMention, onNav, onSessions, onSettings, onWindowFocused, openUrl, rememberImages, saveState, savedState, type EditorContext, type HostState, type Nav, type Settings } from "./host"
 
 export type PickedMode = Mode | "plan"
 
@@ -305,6 +306,7 @@ export function start() {
     set({ images: [...images.filter((a) => !have.has(a.data)), ...state.images].slice(0, IMAGE_COUNT) })
   })
   onFocus(wantFocus)
+  onWindowFocused(() => void rereadPlan())
   onSettings(applySettings)
   onSessions((removed) => {
     // A session that was listed and is not any more was deleted; one the list never had (just made) is not.
@@ -529,6 +531,24 @@ export async function loadAccount() {
     // The hint is optional; the banner says the service is out of reach.
     set({ offline: true })
   }
+}
+
+let planReading = false
+
+/** Back from the browser, where a plan may have been bought: the account is read again while it is what stops Code. */
+async function rereadPlan() {
+  if (state.auth !== "in" || planReading) return
+  const signed = () => (state.account && !state.account.expired ? state.account : null)
+  const refused = () => state.chat?.status.kind === "failed" && state.chat.status.errorKind === "access"
+  if (!waitsForPlan(signed(), refused())) return
+  planReading = true
+  try {
+    await loadAccount()
+  } finally {
+    planReading = false
+  }
+  // The refusal was the old account's: its banner goes once the plan is there.
+  if (!state.offline && refused() && signed() && !waitsForPlan(signed(), false)) setChat({ status: { kind: "idle" } })
 }
 
 /** The offline banner's Retry: reads the account again, and sends again a message whose turn failed for it. */

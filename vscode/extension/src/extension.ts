@@ -101,6 +101,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
     // A request that came while this window had focus is announced once the user leaves it unanswered.
     vscode.window.onDidChangeWindowState((w) => {
       if (!w.focused) announcePending()
+      // Back from the browser, where a plan may have been bought.
+      else toNative({ t: "windowFocused" })
     }),
     // A saved config file is read by the agent at its next step; the servers view reads it now.
     vscode.workspace.onDidSaveTextDocument((doc) => {

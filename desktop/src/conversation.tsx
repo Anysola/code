@@ -11,6 +11,7 @@ import {
   Clock,
   GitBranch,
   Image as ImageIcon,
+  Lock,
   Pencil,
   SquareTerminal,
   Wallet,
@@ -49,7 +50,7 @@ import {
   worktreeToFolder,
   type Open,
 } from "./store"
-import { limitsView } from "./tokens"
+import { limitsView, NEEDS_PLAN, PLANS_URL } from "./tokens"
 import { btn, Mark, resetsIn, Spinner, TitleBar, Tooltip, useEscape } from "./ui"
 
 // ---------------------------------------------------------------------------
@@ -180,6 +181,21 @@ export function Banner({ open }: { open: Open }) {
         }
       >
         Your sign-in has ended. Your sessions are kept.
+      </Strip>
+    )
+  // No plan, or a refusal of this account: sending needs a plan.
+  const refused = status.kind === "failed" && status.errorKind === "access" ? status.error : null
+  if (refused || (account && limitsView(account).needsPlan))
+    return (
+      <Strip
+        icon={<Lock className="size-3.5" />}
+        actions={
+          <button onClick={() => void currentBridge().openUrl(PLANS_URL).catch(() => {})} className={btn("secondary", "sm")}>
+            See plans
+          </button>
+        }
+      >
+        {refused ?? NEEDS_PLAN}
       </Strip>
     )
   if (windows && atBudget(usage) && open.sessionId) {

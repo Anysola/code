@@ -42,6 +42,14 @@ export function limitsView(account: { plan: string | null }): {
   return { windows: !free, resets: !free, event: !free, needsPlan: free }
 }
 
+/**
+ * Whether the account as last read keeps Code from working, so a plan bought in the browser would change it:
+ * no plan, a plan without Code, or a turn the server refused for the account.
+ */
+export function waitsForPlan(account: { plan: string | null; included: boolean } | null, refused: boolean): boolean {
+  return refused || (account !== null && (limitsView(account).needsPlan || !account.included))
+}
+
 export const NEEDS_PLAN = "Anysola Code runs on a Pro or Team plan."
 export const PLANS_URL = "https://www.anysola.com/pricing"
 

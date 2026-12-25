@@ -4,6 +4,12 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.11.3
+
+- **A plan bought in the browser shows at once:** desktop and VS Code read the account again when you come back to the
+  window, so the "runs on a Pro or Team plan" note goes without a restart.
+- **Desktop says why sending won't work without a plan:** the reason and "See plans" now show over the message box too.
+
 ## 1.11.2
 
 - **Linux sandbox closes local display and bus sockets:** on Linux 6.12 and later, a sandboxed command can no longer

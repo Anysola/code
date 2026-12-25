@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { isFree, limitsView, NEEDS_PLAN, planLine, planName, savedResets } from "../src/tokens.ts"
+import { isFree, limitsView, NEEDS_PLAN, planLine, planName, savedResets, waitsForPlan } from "../src/tokens.ts"
 
 test("only the free plan is free", () => {
   assert.equal(isFree("free"), true)
@@ -17,6 +17,16 @@ test("a free account sees no limits and is told to get a plan; other plans see e
   assert.equal(limitsView({ plan: "team" }).needsPlan, false)
   assert.equal(limitsView({ plan: null }).windows, true)
   assert.equal(NEEDS_PLAN, "Anysola Code runs on a Pro or Team plan.")
+})
+
+test("the account is read again on return only while it is what stops Code", () => {
+  assert.equal(waitsForPlan({ plan: "free", included: false }, false), true)
+  assert.equal(waitsForPlan({ plan: "team", included: false }, false), true)
+  assert.equal(waitsForPlan({ plan: "pro", included: true }, false), false)
+  // Refused before the account was read, or by an account read before the plan ended.
+  assert.equal(waitsForPlan(null, true), true)
+  assert.equal(waitsForPlan({ plan: "pro", included: true }, true), true)
+  assert.equal(waitsForPlan(null, false), false)
 })
 
 test("the plan is named as the server sends it", () => {

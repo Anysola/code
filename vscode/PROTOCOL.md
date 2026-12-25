@@ -135,6 +135,8 @@
   `prompt` / `run_command` whose `request.place` is not exactly `"folder"` (absent or null included: the host reads a missing place as a new worktree) is refused the same way); ext -> webview: `{t: "result", id, ok}` / `{t: "result", id, err}`.
 - ext -> webview: `{t: "event", event, payload}` (broadcast to every open Anysola webview).
 - webview -> ext: `{t: "opener.url", id, url}` answered with `{t: "result", id, ok|err}` (http, https and mailto only).
+- ext -> webview: `{t: "windowFocused"}`: the VS Code window has focus again; the page reads the account again while no plan
+  (or a refusal of the account) is what stops sending.
 - ext -> webview: `{t: "focus"}`: the chat was opened or focused by a command (the keybinding, the status bar, the editor
   title button, "New Session", "Open" on a notification, a click in the Sessions view): put the cursor in the message box.
   It follows any `newSession` / `openSession` / `mention` / `account` message sent for the same command, and is queued with

@@ -30,6 +30,7 @@ const listeners = {
   settings: new Set<(s: Settings) => void>(),
   sessions: new Set<(removed: string[] | "all" | null) => void>(),
   focus: new Set<() => void>(),
+  windowFocused: new Set<() => void>(),
   auth: new Set<() => void>(),
   images: new Set<(images: Attachment[]) => void>(),
 }
@@ -60,6 +61,9 @@ window.addEventListener("message", (e: MessageEvent) => {
       return
     case "focus":
       for (const cb of [...listeners.focus]) cb()
+      return
+    case "windowFocused":
+      for (const cb of [...listeners.windowFocused]) cb()
       return
     case "host":
       for (const cb of [...listeners.host]) cb(m.state as HostState, m.message as string | undefined)
@@ -142,6 +146,7 @@ export const onNav = (cb: (m: Nav) => void) => subscribe(listeners.nav, cb)
 export const onSettings = (cb: (s: Settings) => void) => subscribe(listeners.settings, cb)
 export const onSessions = (cb: (removed: string[] | "all" | null) => void) => subscribe(listeners.sessions, cb)
 export const onFocus = (cb: () => void) => subscribe(listeners.focus, cb)
+export const onWindowFocused = (cb: () => void) => subscribe(listeners.windowFocused, cb)
 export const onAuthChanged = (cb: () => void) => subscribe(listeners.auth, cb)
 export const onMention = (cb: (text: string) => void) => subscribe(listeners.mention, cb)
 export const onDraftImages = (cb: (images: Attachment[]) => void) => subscribe(listeners.images, cb)
