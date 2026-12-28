@@ -911,14 +911,18 @@ function turnStart(items: Item[]): number | null {
 }
 
 export async function openSession(row: SessionRow) {
-  // Open already: reading it again would blank it, and lose a reply being written.
-  if (state.open?.sessionId === row.id && state.open.info) {
+  const same = state.open?.sessionId === row.id ? state.open : null
+  // Open already: read again in place, without blanking it (a reply may be being written). What
+  // failed last is put away: the click asks how the session stands now.
+  if (same?.info) {
     if (state.peek) set({ peek: null })
+    setOpen((o) => (o.status.kind === "failed" ? { status: { kind: "idle" } } : {}), row.id)
+    await reconcile(row.directory, row.id)
     return
   }
   // The row's worktree until the core's answer: the git menu reads where the session works.
   if (!(row.id in state.worktrees)) set((s) => ({ worktrees: { ...s.worktrees, [row.id]: row.worktree ?? null } }))
-  set({ open: { ...blankView(row.directory, row.id, row.title), live: takeAway(row.id) }, peek: null })
+  set({ open: { ...blankView(row.directory, row.id, row.title), live: same?.live ?? takeAway(row.id) }, peek: null })
   void refreshGit(row.directory)
   void loadWorktreeInfo(row.directory)
   if (worktreeOf(state, row.id)) void loadSetup(row.directory, row.id)
@@ -2617,6 +2621,8 @@ function onEvent(e: CoreEvent) {
       // Lost events may have started or ended turns, or asked something: read busy, status and
       // what waits back, not only the text.
       const open = state.open
+      // Pieces of the replies kept for sessions that aren't open may be among what was lost.
+      for (const id of [...away.keys()]) if (sameFolder(directoryOf(id), e.directory)) away.delete(id)
       if (open?.sessionId && sameFolder(open.directory, e.directory)) void reconcile(open.directory, open.sessionId)
       // The folder's other running sessions may have asked something meanwhile (the sidebar
       // marks them): only what waits is read for those.

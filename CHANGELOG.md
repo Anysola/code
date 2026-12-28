@@ -9,7 +9,7 @@ branch.
 - **The header no longer runs into itself:** the session's name, the branch and the buttons keep apart at every window
   width; with less room the labels shorten first.
 - **A reply keeps its beginning:** opening another session while a reply is being written, then coming back, shows it
-  from the start. Clicking the session that is already open no longer reloads it.
+  from the start. Clicking the session that is already open reads it again without blanking it.
 - **Plan shows only when the session is in Plan:** if switching the mode fails, the picker goes back, and "Build this
   plan" doesn't send. Desktop and VS Code.
 - **`/compact` during a turn says to wait** instead of showing an error over the turn that goes on. Desktop and VS Code.

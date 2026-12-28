@@ -130,7 +130,13 @@ function useFit(title: string, folder: string, renaming: boolean) {
   const again = useCallback(() => setFit((f) => ({ level: 0, n: f.n + 1 })), [])
   useLayoutEffect(again, [again, title, folder, renaming])
   useLayoutEffect(() => {
-    const watch = new ResizeObserver(again)
+    const watch = new ResizeObserver((entries) => {
+      // Starting over swaps buttons for their short forms and back: not under the keyboard's focus
+      // because a count changed. It still gives way from where it is.
+      if (entries.every((e) => e.target === right.current) && right.current?.contains(document.activeElement))
+        setFit((f) => ({ ...f, n: f.n + 1 }))
+      else again()
+    })
     for (const el of [bar.current, right.current]) if (el) watch.observe(el)
     return () => watch.disconnect()
   }, [again])
