@@ -524,9 +524,14 @@ export async function loadPalette() {
   }
 }
 
+/** Raised when the person changes the account here: a read that began before must not put the old answer back. */
+let accountChanges = 0
+
 export async function loadAccount() {
+  const asOf = accountChanges
   try {
     const account = await invoke<Account>("account")
+    if (asOf !== accountChanges) return
     set({ account, offline: false })
   } catch {
     // The hint is optional; the banner says the service is out of reach.
@@ -567,6 +572,7 @@ function readWhileFull(usage: { fiveHour: number | null; weekly: number | null }
 export async function chooseCredits(on: boolean) {
   try {
     const limits = await invoke<AccountLimits>("limits_credits", { on })
+    accountChanges++
     set((s) => ({ account: withLimits(s.account, limits) }))
   } catch (e) {
     // A lost answer may still have been saved.
@@ -1429,7 +1435,10 @@ export async function replyForm(f: Extract<PendingRequest, { type: "form" }>, an
   }
 }
 
-export const setAccount = (account: Account) => set({ account })
+export function setAccount(account: Account) {
+  accountChanges++
+  set({ account })
+}
 export const dismissNotice = () => set({ notice: null })
 export const addEditor = () => set((s) => ({ optIn: editorKey(s.editor) }))
 export const dismissEditor = () => set((s) => ({ dismissed: editorKey(s.editor) }))

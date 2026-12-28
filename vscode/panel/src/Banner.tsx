@@ -43,7 +43,8 @@ function Blocked({ blocked }: { blocked: NonNullable<ReturnType<typeof useBlocke
   const account = useStore((s) => s.account)
   const live = account && !account.expired ? account : null
   const [working, setWorking] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
+  // Kept with what the strip said then: a newer reason takes its place.
+  const [problem, setProblem] = useState<{ text: string; under: string } | null>(null)
   const saved = live?.bank.find((r) => r.scope === "both" || (r.scope === "five_hour" && blocked.scope === "five_hour"))
   const { detail, offer } = atLimit(creditsOf(live), !!saved)
   const goOn = async (how: "reset" | "credits") => {
@@ -53,7 +54,7 @@ function Blocked({ blocked }: { blocked: NonNullable<ReturnType<typeof useBlocke
       if (how === "reset") setAccount(await invoke<Account>("limits_redeem"))
       else await chooseCredits(true)
     } catch (e) {
-      setProblem(typeof e === "string" ? e : e instanceof Error ? e.message : String(e))
+      setProblem({ text: typeof e === "string" ? e : e instanceof Error ? e.message : String(e), under: detail })
     } finally {
       setWorking(false)
     }
@@ -67,7 +68,7 @@ function Blocked({ blocked }: { blocked: NonNullable<ReturnType<typeof useBlocke
           {blocked.resets && <span className="muted"> · resets {blocked.resets}</span>}
         </>
       }
-      detail={problem ?? detail}
+      detail={problem?.under === detail ? problem.text : detail}
     >
       {saved && (
         <button className="secondary" disabled={working} onClick={() => void goOn("reset")}>
@@ -142,7 +143,15 @@ export function Banner() {
   const until = useStore((s) => fullUntil(s.account && !s.account.expired ? s.account : null))
   useEffect(() => {
     if (until === null) return
-    const t = setTimeout(() => void loadAccount(), Math.min(Math.max(0, until - Date.now()) + 2_000, 2 ** 31 - 1))
+    let t: ReturnType<typeof setTimeout>
+    // Past the server's few seconds of cache, then again while it still says full (a fast clock, no network yet).
+    const read = (ms: number) => {
+      t = setTimeout(() => {
+        void loadAccount()
+        read(20_000)
+      }, Math.min(ms, 2 ** 31 - 1))
+    }
+    read(Math.max(0, until - Date.now()) + 6_000)
     return () => clearTimeout(t)
   }, [until])
   return <>{useBanner() ?? <Paying />}</>

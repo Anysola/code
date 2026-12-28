@@ -117,7 +117,8 @@ export function Banner({ open }: { open: Open }) {
   const offline = useStore((s) => s.offline)
   const account = useStore((s) => (s.account && !s.account.expired ? (s.account as Signed) : null))
   const [working, setWorking] = useState<"reset" | "credits" | null>(null)
-  const [problem, setProblem] = useState<string | null>(null)
+  // Kept with what the strip said then: a newer reason takes its place.
+  const [problem, setProblem] = useState<{ text: string; under: string } | null>(null)
   const usage = useUsage(open.sessionId)
   const windows = useWindows()
   const status = open.status
@@ -125,7 +126,15 @@ export function Banner({ open }: { open: Open }) {
   const until = fullUntil(account)
   useEffect(() => {
     if (until === null) return
-    const t = setTimeout(() => void loadAccount(), Math.min(Math.max(0, until - Date.now()) + 2_000, 2 ** 31 - 1))
+    let t: ReturnType<typeof setTimeout>
+    // Past the server's few seconds of cache, then again while it still says full (a fast clock, no network yet).
+    const read = (ms: number) => {
+      t = setTimeout(() => {
+        void loadAccount()
+        read(20_000)
+      }, Math.min(ms, 2 ** 31 - 1))
+    }
+    read(Math.max(0, until - Date.now()) + 6_000)
     return () => clearTimeout(t)
   }, [until])
   if (blocked) {
@@ -138,7 +147,7 @@ export function Banner({ open }: { open: Open }) {
         if (how === "reset") setAccount(await currentBridge().limitsRedeem())
         else await chooseCredits(true)
       } catch (e) {
-        setProblem(e instanceof Error ? e.message : String(e))
+        setProblem({ text: e instanceof Error ? e.message : String(e), under: detail })
       } finally {
         setWorking(null)
       }
@@ -175,7 +184,7 @@ export function Banner({ open }: { open: Open }) {
           {blocked.scope === "weekly" ? "Weekly limit reached" : "5-hour limit reached"}
           {blocked.resets && <span className="text-muted"> · resets {blocked.resets}</span>}
         </span>
-        <span className="text-2xs block text-muted">{problem ?? detail}</span>
+        <span className="text-2xs block text-muted">{problem?.under === detail ? problem.text : detail}</span>
       </Strip>
     )
   }

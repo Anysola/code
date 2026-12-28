@@ -3,7 +3,7 @@ import { useEffect, useState } from "react"
 
 import type { Account, Credits as CreditsOf, Usage, Window as AccountWindow } from "../bridge"
 import { chooseCredits, currentBridge, loadAccount, requireSignIn, setAccount, signOut, useStore } from "../store"
-import { BILLING_URL, CREDITS_PRICE, creditsLine, limitsView, NEEDS_PLAN, planName, PLANS_URL, savedResets } from "../tokens"
+import { BILLING_URL, CREDITS_PRICE, creditsLine, creditsOf, limitsView, NEEDS_PLAN, planName, PLANS_URL, savedResets } from "../tokens"
 import { ago, btn, cn, resetsIn } from "../ui"
 import { input } from "./mcp"
 import { Confirm, day, Group, LinkRow, Loaded, message, Row, Section, Segmented, Toggle, useLoad, Value } from "./controls"
@@ -146,7 +146,7 @@ export function UsageSection() {
           {view.windows && <Limits account={account} />}
           {view.needsPlan && <NeedsPlan />}
           {view.event && account?.event && <Promotion event={account.event} />}
-          {view.resets && account?.credits && <Credits credits={account.credits} />}
+          {view.resets && account?.credits && <Credits credits={{ ...account.credits, paying: !!creditsOf(account)?.paying }} />}
           {view.resets && account && <Bank account={account} />}
           <Requests />
         </>

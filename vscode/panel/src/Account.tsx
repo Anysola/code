@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 
 import type { Account as AccountData, Credits as CreditsOf, Device, Window as AccountWindow } from "../../../desktop/src/bridge"
-import { BILLING_URL, CREDITS_PRICE, creditsLine, limitsView, NEEDS_PLAN, planName, PLANS_URL, savedResets } from "../../../desktop/src/tokens"
+import { BILLING_URL, CREDITS_PRICE, creditsLine, creditsOf, limitsView, NEEDS_PLAN, planName, PLANS_URL, savedResets } from "../../../desktop/src/tokens"
 import { confirm, invoke, openUrl } from "./host"
 import { NoticeBar } from "./Banner"
 import { Icon } from "./Icon"
@@ -208,7 +208,7 @@ export function AccountPage() {
                   <Row label={live.event.label} hint={`${live.event.mode === "unlimited" ? "Use isn't counted" : "Use counts at a lower rate"}${live.event.until ? ` until ${day(Date.parse(live.event.until))}` : ""}`} />
                 </Group>
               )}
-              {view.resets && live?.credits && <Credits credits={live.credits} />}
+              {view.resets && live?.credits && <Credits credits={{ ...live.credits, paying: !!creditsOf(live)?.paying }} />}
               {view.resets && live && <Resets account={live} />}
               <Devices />
             </>

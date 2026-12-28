@@ -754,9 +754,14 @@ async function openLogin(url: string) {
   }
 }
 
+/** Raised when the person changes the account here: a read that began before must not put the old answer back. */
+let accountChanges = 0
+
 export async function loadAccount() {
+  const asOf = accountChanges
   try {
     const account = await bridge.account()
+    if (asOf !== accountChanges) return
     if (account.expired) {
       set({
         auth: "signed-out",
@@ -806,6 +811,7 @@ function readWhileFull(usage: { fiveHour: number | null; weekly: number | null }
 export async function chooseCredits(on: boolean) {
   try {
     const limits = await bridge.limitsCredits(on)
+    accountChanges++
     set((s) => ({ account: withLimits(s.account, limits) }))
   } catch (e) {
     // A lost answer may still have been saved.
@@ -1052,7 +1058,9 @@ export function closeSettings() {
 }
 
 export function setAccount(account: Account) {
-  if (!account.expired) set({ account })
+  if (account.expired) return
+  accountChanges++
+  set({ account })
 }
 
 /** For Settings: the bridge once started. */
