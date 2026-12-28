@@ -425,8 +425,19 @@ const info: Info = {
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
-function accountFor(state: string, bank: number): Account {
+/** `?state=limited&credits=off|on|low|owed|empty|cap`: loaded credits past a full limit. */
+const creditScenes: Record<string, { balance: number; needed: number; stoppedBy: "balance" | "cap" | null }> = {
+  off: { balance: 2_500, needed: 1, stoppedBy: null },
+  on: { balance: 2_385, needed: 1, stoppedBy: null },
+  owed: { balance: 12, needed: 39, stoppedBy: "balance" },
+  empty: { balance: 0, needed: 1, stoppedBy: "balance" },
+  cap: { balance: 1_400, needed: 1, stoppedBy: "cap" },
+}
+
+function accountFor(state: string, bank: number, scene: string | null = null, creditsOn = false): Account {
   const limited = state === "limited" || state === "crowded"
+  const loaded = scene ? creditScenes[scene] : undefined
+  const paying = limited && creditsOn && loaded?.stoppedBy === null
   // A free account: the gateway still sends the windows (old clients read them), but no resets;
   // the app shows nothing of them.
   const free = state === "free"
@@ -441,9 +452,11 @@ function accountFor(state: string, bank: number): Account {
     included: !free,
     fiveHour: { percent: limited ? 100 : 34, resetsAt: iso(now + (limited ? 1.2 : 2.4) * 3_600_000) },
     weekly: { percent: limited ? 61 : 12, resetsAt: iso(now + 4 * 86_400_000) },
-    blockedBy: limited && !free ? "five_hour" : null,
+    blockedBy: limited && !free && !paying ? "five_hour" : null,
     bank: resets,
     held: resets,
+    // As the server sends it: while a window is full, and always once on.
+    credits: loaded && (limited || creditsOn) ? { on: creditsOn, balance: loaded.balance, needed: loaded.needed, paying, stoppedBy: creditsOn ? loaded.stoppedBy : "off" } : null,
     requestsToday: 143,
     event:
       state === "event"
@@ -1286,7 +1299,9 @@ export function mockBridge(): Bridge {
     const v = params.get(key)
     if (v) (prefs.conversation as Record<string, unknown>)[key] = v
   }
-  let bank = empty ? 0 : 2
+  let bank = empty || params.get("bank") === "0" ? 0 : 2
+  const scene = params.get("credits")
+  let creditsOn = scene !== null && scene !== "off"
   let devices = empty ? devices0.filter((d) => d.current) : [...devices0]
   let servers = empty ? [] : mcp0()
   let saved = empty ? [] : [...saved0]
@@ -2221,7 +2236,7 @@ export function mockBridge(): Bridge {
     },
     async account() {
       if (state === "offline") throw new Error("Couldn’t reach api.anysola.com.")
-      return accountFor(state, bank)
+      return accountFor(state, bank, scene, creditsOn)
     },
     async updateCheck() {
       return state === "update" || state === "updating"
@@ -2569,9 +2584,14 @@ export function mockBridge(): Bridge {
     limitsRedeem: () =>
       settle("limitsRedeem", () => {
         bank = Math.max(0, bank - 1)
-        const a = accountFor(state, bank)
+        const a = accountFor(state, bank, scene, creditsOn)
         if (a.expired) return a
         return { ...a, fiveHour: a.fiveHour && { ...a.fiveHour, percent: 0 }, blockedBy: null }
+      }),
+    limitsCredits: (on) =>
+      settle("limitsCredits", () => {
+        creditsOn = on
+        return accountFor(state, bank, scene, creditsOn)
       }),
     configGet: (_directory) => settle("configGet", () => config),
     configSet: (directory, patch) =>

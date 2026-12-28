@@ -46,4 +46,6 @@ test("refusals", () => {
   assert.equal(refusal("run_command", { request: {} }), "Not available here.")
   assert.equal(refusal("run_command", { request: { place: "folder", mode: "ask" } }), null)
   assert.equal(refusal("prompt", {}), "Bad arguments.")
+  assert.equal(refusal("limits_credits", { on: true }), null)
+  assert.equal(refusal("limits_credits", {}), "Bad arguments.")
 })

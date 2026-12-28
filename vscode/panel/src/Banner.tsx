@@ -3,7 +3,7 @@
 import { useState } from "react"
 
 import type { Account } from "../../../desktop/src/bridge"
-import { limitsView, NEEDS_PLAN, PLANS_URL } from "../../../desktop/src/tokens"
+import { atLimit, BILLING_URL, limitsView, NEEDS_PLAN, payingLine, PLANS_URL } from "../../../desktop/src/tokens"
 import { invoke, openUrl } from "./host"
 import { Icon } from "./Icon"
 import { chooseModel, dismissNotice, retryConnection, setAccount, showAccount, signOut, useStore } from "./store"
@@ -42,18 +42,19 @@ function Strip({ icon, title, detail, children }: { icon: string; title: React.R
 function Blocked({ blocked }: { blocked: NonNullable<ReturnType<typeof useBlocked>> }) {
   const account = useStore((s) => s.account)
   const live = account && !account.expired ? account : null
-  const [redeeming, setRedeeming] = useState(false)
+  const [working, setWorking] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const saved = live?.bank.find((r) => r.scope === "both" || (r.scope === "five_hour" && blocked.scope === "five_hour"))
-  const redeem = async () => {
-    setRedeeming(true)
+  const { detail, offer } = atLimit(live?.credits, !!saved)
+  const goOn = async (how: "reset" | "credits") => {
+    setWorking(true)
     setProblem(null)
     try {
-      setAccount(await invoke<Account>("limits_redeem"))
+      setAccount(await (how === "reset" ? invoke<Account>("limits_redeem") : invoke<Account>("limits_credits", { on: true })))
     } catch (e) {
       setProblem(typeof e === "string" ? e : e instanceof Error ? e.message : String(e))
     } finally {
-      setRedeeming(false)
+      setWorking(false)
     }
   }
   return (
@@ -65,12 +66,20 @@ function Blocked({ blocked }: { blocked: NonNullable<ReturnType<typeof useBlocke
           {blocked.resets && <span className="muted"> · resets {blocked.resets}</span>}
         </>
       }
-      detail={problem ?? (saved ? "Sending waits until it resets, or until you use a saved reset." : "Sending waits until it resets.")}
+      detail={problem ?? detail}
     >
       {saved && (
-        <button className="secondary" disabled={redeeming} onClick={() => void redeem()}>
+        <button className="secondary" disabled={working} onClick={() => void goOn("reset")}>
           Use a saved reset
         </button>
+      )}
+      {offer === "turnOn" && (
+        <button className="secondary" disabled={working} onClick={() => void goOn("credits")}>
+          Turn on credits
+        </button>
+      )}
+      {offer === "billing" && (
+        <button className="secondary" onClick={() => void openUrl(BILLING_URL).catch(() => undefined)}>Open Billing</button>
       )}
       <button className="link" onClick={showAccount}>See usage</button>
     </Strip>
@@ -115,7 +124,19 @@ function useBanner(): React.ReactNode {
   return null
 }
 
-export const Banner = () => <>{useBanner()}</>
+/** While credits pay past a full limit. Not a reason sending fails, so it stays out of `useBanner`. */
+function Paying() {
+  const account = useStore((s) => s.account)
+  const paying = payingLine(account && !account.expired ? account.credits : null)
+  if (!paying) return null
+  return (
+    <Strip icon="credit-card" title={<>Limit reached, going on with credits<span className="muted"> · {paying}</span></>}>
+      <button className="link" onClick={showAccount}>See usage</button>
+    </Strip>
+  )
+}
+
+export const Banner = () => <>{useBanner() ?? <Paying />}</>
 
 /** The banner already says what a failed turn's error says: the line in the conversation is then left out. */
 export function useBannered(): boolean {

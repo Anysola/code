@@ -4,6 +4,12 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.12.0
+
+- **Go on with credits when a limit is full:** if your account has loaded credits, the "limit reached" line offers to
+  turn them on, and says why when they can't pay. Settings, Usage has the switch and what is left. They cost the
+  model's price plus 15%, are off until you turn them on, and stay off on a trial. Desktop and VS Code.
+
 ## 1.11.4
 
 - **The header no longer runs into itself:** the session's name, the branch and the buttons keep apart at every window

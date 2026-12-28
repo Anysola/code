@@ -2,8 +2,8 @@
 // The same facts as the desktop's Account and Usage pages (desktop/src/settings/account.tsx), on VS Code's theme.
 import { useEffect, useState } from "react"
 
-import type { Account as AccountData, Device, Window as AccountWindow } from "../../../desktop/src/bridge"
-import { limitsView, NEEDS_PLAN, planName, PLANS_URL, savedResets } from "../../../desktop/src/tokens"
+import type { Account as AccountData, Credits as CreditsOf, Device, Window as AccountWindow } from "../../../desktop/src/bridge"
+import { BILLING_URL, CREDITS_PRICE, creditsLine, limitsView, NEEDS_PLAN, planName, PLANS_URL, savedResets } from "../../../desktop/src/tokens"
 import { confirm, invoke, openUrl } from "./host"
 import { NoticeBar } from "./Banner"
 import { Icon } from "./Icon"
@@ -89,6 +89,34 @@ function Resets({ account }: { account: Live }) {
         </div>
       )}
       {!soonest && waiting && <Row label="Kept for later" hint={waiting} />}
+      {error && <div className="line problem"><Icon name="warning" /><span className="selectable">{error}</span></div>}
+    </Group>
+  )
+}
+
+/** Going on with loaded credits once a limit is full; packs and the monthly cap are on the web. */
+function Credits({ credits }: { credits: CreditsOf }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const change = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      setAccount(await invoke<AccountData>("limits_credits", { on: !credits.on }))
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Group title="Credits">
+      <Row label={`Keep going past my limits: ${credits.on ? "on" : "off"}`} hint={`Once a limit is full, at ${CREDITS_PRICE}`}>
+        <button className="secondary" disabled={busy} onClick={() => void change()}>{credits.on ? "Turn off" : "Turn on"}</button>
+      </Row>
+      <Row label={creditsLine(credits)}>
+        <button className="link" onClick={() => void openUrl(BILLING_URL).catch(() => undefined)}>Open Billing</button>
+      </Row>
       {error && <div className="line problem"><Icon name="warning" /><span className="selectable">{error}</span></div>}
     </Group>
   )
@@ -180,6 +208,7 @@ export function AccountPage() {
                   <Row label={live.event.label} hint={`${live.event.mode === "unlimited" ? "Use isn't counted" : "Use counts at a lower rate"}${live.event.until ? ` until ${day(Date.parse(live.event.until))}` : ""}`} />
                 </Group>
               )}
+              {view.resets && live?.credits && <Credits credits={live.credits} />}
               {view.resets && live && <Resets account={live} />}
               <Devices />
             </>

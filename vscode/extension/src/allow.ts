@@ -15,6 +15,7 @@ export const PAGE_INVOKES: ReadonlySet<string> = new Set([
   "folder_info",
   "import_session",
   "interrupt",
+  "limits_credits",
   "limits_redeem",
   "login_cancel",
   "login_start",
@@ -63,6 +64,8 @@ export function refusal(cmd: string, args: Record<string, unknown>): string | nu
     if (request.place !== "folder") return "Not available here."
     if (!MODES.has(request.mode as string)) return "Bad arguments."
   }
+  // It decides whether money is spent: only a plain yes or no.
+  if (cmd === "limits_credits" && typeof args.on !== "boolean") return "Bad arguments."
   // What runs a turn runs it under one of the picker's modes, as a prompt does.
   if ((cmd === "queue_send" || cmd === "resend") && !MODES.has(args.mode as string)) return "Bad arguments."
   // A `/memory` note goes to the folder's or the personal AGENTS.md only.

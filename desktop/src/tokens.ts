@@ -1,6 +1,6 @@
 /** Plan wording and saved resets as the window words them. Pure: no store, no DOM. */
 
-import type { BankedReset } from "./bridge"
+import type { BankedReset, Credits } from "./bridge"
 
 /** The `free` plan has no Code access: only Pro and Team run Anysola Code. */
 export function isFree(plan: string | null | undefined): boolean {
@@ -63,4 +63,41 @@ export function savedResets(account: { bank: BankedReset[]; held: BankedReset[] 
   const next = account.bank[0]
   const waiting = next ? held.find((r) => r.id === next.id)?.keptBecause : held[0]?.keptBecause
   return { held, next: next && !waiting ? next : undefined, waiting }
+}
+
+export const BILLING_URL = "https://account.anysola.com/billing"
+/** What credits cost past a limit, as every place that turns them on says it. */
+export const CREDITS_PRICE = "model price + 15%"
+
+const count = (n: number) => n.toLocaleString("en-US")
+
+/**
+ * What a full limit's strip says and offers besides a saved reset (`saved`): turning credits on, or
+ * where to add some or change the cap when they are on but can't pay.
+ */
+export function atLimit(credits: Credits | null | undefined, saved: boolean): { detail: string; offer: "turnOn" | "billing" | null } {
+  const waits = saved ? "Sending waits until it resets, or until you use a saved reset." : "Sending waits until it resets."
+  if (!credits) return { detail: waits, offer: null }
+  if (credits.stoppedBy === "off" && credits.balance >= credits.needed)
+    return { detail: `${saved ? "Use a saved reset, or go on" : "Go on"} with your ${count(credits.balance)} credits at ${CREDITS_PRICE}.`, offer: "turnOn" }
+  if (credits.stoppedBy === "balance")
+    return {
+      detail: credits.balance === 0 ? "You’re out of credits." : `The next request needs ${count(credits.needed)} credits, you have ${count(credits.balance)}.`,
+      offer: "billing",
+    }
+  if (credits.stoppedBy === "cap") return { detail: "Your monthly credit cap is used up.", offer: "billing" }
+  return { detail: waits, offer: null }
+}
+
+/** Said over the box while each request is paid with credits; `null` while none is. */
+export function payingLine(credits: Credits | null | undefined): string | null {
+  return credits?.paying ? `${count(credits.balance)} left` : null
+}
+
+/** The credits row in Settings: what is left, and whether they pay now. */
+export function creditsLine(credits: Credits): string {
+  if (credits.paying) return `Paying now, ${count(credits.balance)} left`
+  if (credits.stoppedBy === "cap") return "Your monthly cap is used up"
+  if (credits.stoppedBy === "balance" && credits.balance > 0) return `The next request needs ${count(credits.needed)}, you have ${count(credits.balance)}`
+  return `${count(credits.balance)} credits left`
 }

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { isFree, limitsView, NEEDS_PLAN, planLine, planName, savedResets, waitsForPlan } from "../src/tokens.ts"
+import { NEEDS_PLAN, atLimit, creditsLine, isFree, limitsView, planLine, payingLine, planName, savedResets, waitsForPlan } from "../src/tokens.ts"
 
 test("only the free plan is free", () => {
   assert.equal(isFree("free"), true)
@@ -56,4 +56,33 @@ test("saved resets list every one held and offer the first unless it waits", () 
   const waits = savedResets({ bank: [], held: [{ ...b, keptBecause: "Your weekly limit is full." }] })
   assert.equal(waits.next, undefined)
   assert.equal(waits.waiting, "Your weekly limit is full.")
+})
+
+test("a full limit offers credits only when turning them on would let the next request go", () => {
+  const credits = { on: false, balance: 2_385, needed: 1, paying: false, stoppedBy: "off" as const }
+  assert.deepEqual(atLimit(credits, false), { detail: "Go on with your 2,385 credits at model price + 15%.", offer: "turnOn" })
+  assert.equal(atLimit(credits, true).detail, "Use a saved reset, or go on with your 2,385 credits at model price + 15%.")
+  const waits = { detail: "Sending waits until it resets.", offer: null }
+  assert.deepEqual(atLimit({ ...credits, balance: 0 }, false), waits)
+  assert.deepEqual(atLimit({ ...credits, balance: 12, needed: 39 }, false), waits)
+  assert.deepEqual(atLimit(null, false), waits)
+  assert.deepEqual(atLimit(undefined, true), { detail: "Sending waits until it resets, or until you use a saved reset.", offer: null })
+})
+
+test("credits that are on but can't pay say why, and where to change it", () => {
+  const on = { on: true, balance: 0, needed: 1, paying: false, stoppedBy: "balance" as const }
+  assert.deepEqual(atLimit(on, false), { detail: "You’re out of credits.", offer: "billing" })
+  assert.equal(atLimit({ ...on, balance: 12, needed: 39 }, true).detail, "The next request needs 39 credits, you have 12.")
+  assert.deepEqual(atLimit({ ...on, balance: 900, stoppedBy: "cap" }, false), { detail: "Your monthly credit cap is used up.", offer: "billing" })
+  assert.equal(creditsLine(on), "0 credits left")
+  assert.equal(creditsLine({ ...on, balance: 2_385, paying: true, stoppedBy: null }), "Paying now, 2,385 left")
+  assert.equal(creditsLine({ ...on, balance: 12, needed: 39 }), "The next request needs 39, you have 12")
+  assert.equal(creditsLine({ ...on, balance: 900, stoppedBy: "cap" }), "Your monthly cap is used up")
+})
+
+test("the line over the box says credits pay only while they do", () => {
+  const credits = { on: true, balance: 2_385, needed: 1, paying: true, stoppedBy: null }
+  assert.equal(payingLine(credits), "2,385 left")
+  assert.equal(payingLine({ ...credits, paying: false }), null)
+  assert.equal(payingLine(null), null)
 })

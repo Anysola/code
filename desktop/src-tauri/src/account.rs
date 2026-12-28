@@ -162,9 +162,34 @@ pub(crate) fn account_json(body: &Value) -> Value {
         "blockedBy": blocked,
         "bank": bank,
         "held": held,
+        "credits": limits.and_then(credits_json),
         "requestsToday": body.pointer("/usageToday/requests").and_then(Value::as_f64).map(|n| n as u64),
         "event": event,
     })
+}
+
+/// `limits.credits` as the window reads it: going on with loaded credits past a full limit. `None`
+/// where they are no option (or from an older server), or when a field the window decides by is
+/// missing: it then offers nothing.
+fn credits_json(limits: &Value) -> Option<Value> {
+    let credits = limits.get("credits")?;
+    let whole = |name: &str| credits.get(name).and_then(Value::as_u64);
+    let stopped = match credits.get("stoppedBy")? {
+        Value::Null => None,
+        // A reason newer than this app still means they don't pay.
+        Value::String(why) => Some(match why.as_str() {
+            "off" | "balance" => why.as_str(),
+            _ => "cap",
+        }),
+        _ => return None,
+    };
+    Some(json!({
+        "on": credits.get("on")?.as_bool()?,
+        "balance": whole("balance")?,
+        "needed": whole("needed")?,
+        "paying": credits.get("paying")?.as_bool()?,
+        "stoppedBy": stopped,
+    }))
 }
 
 /// The plan as the server names it ("Pro 5x"): `plan_label` next to `plan`, else a `planLabel`
@@ -335,6 +360,31 @@ pub async fn limits_redeem(app: State<'_, App>) -> Answer {
     account(app).await
 }
 
+/// Turns going on with credits past a full limit on or off, then answers as `account` does. Credits
+/// are the reply's own: `/me` leaves them out once they are off and no window is full.
+#[tauri::command]
+pub async fn limits_credits(app: State<'_, App>, on: bool) -> Answer {
+    let (gateway, _) = gateway(&app)?.ok_or(SIGNED_OUT)?;
+    let reply = gateway
+        .account_call(Method::POST, "/limits/credits", Some(&json!({"on": on})))
+        .await
+        .map_err(for_window)?;
+    match reply.status {
+        400 | 409 | 429 => return Err(reply.error().1),
+        401 => return Err("Your sign-in has expired. Sign in again.".into()),
+        _ if !reply.ok() => return Err(format!("That wasn’t saved: {}", reply.error().1)),
+        _ => {}
+    }
+    let mut account = account(app).await?;
+    if account["credits"].is_null()
+        && account["expired"] == false
+        && let Some(credits) = credits_json(&reply.body)
+    {
+        account["credits"] = credits;
+    }
+    Ok(account)
+}
+
 /// Revokes the stored login and removes it; `ANYSOLA_TOKEN` stays in use.
 #[tauri::command]
 pub async fn logout(app: State<'_, App>) -> Answer {
@@ -436,6 +486,42 @@ mod tests {
         assert_eq!(plain["event"], Value::Null);
         assert_eq!(plain["bank"], json!([]));
         assert_eq!(plain["requestsToday"], Value::Null);
+    }
+
+    #[test]
+    fn credits_past_a_limit() {
+        let read = |credits: Value| {
+            account_json(&json!({"plan": "pro", "access": "paid", "limits": {
+                "plan": "pro", "allowed": true, "blockedBy": null,
+                "fiveHour": {"percent": 100, "resetsAt": null},
+                "weekly": {"percent": 40, "resetsAt": null},
+                "bank": [], "credits": credits}}))["credits"]
+                .clone()
+        };
+        let wire = json!({"on": true, "balance": 2385, "needed": 1, "spentThisMonth": 115,
+                          "capCredits": null, "paying": true, "stoppedBy": null});
+        assert_eq!(
+            read(wire.clone()),
+            json!({"on": true, "balance": 2385, "needed": 1, "paying": true, "stoppedBy": null})
+        );
+        let with = |name: &str, value: Value| {
+            let mut wire = wire.clone();
+            wire[name] = value;
+            read(wire)
+        };
+        assert_eq!(with("stoppedBy", json!("off"))["stoppedBy"], "off");
+        assert_eq!(
+            with("stoppedBy", json!("something new"))["stoppedBy"],
+            "cap",
+            "an unknown reason is never read as nothing stopping them"
+        );
+        assert_eq!(with("balance", json!("lots")), Value::Null);
+        assert_eq!(read(Value::Null), Value::Null);
+        assert_eq!(read(json!({"on": true})), Value::Null);
+        assert_eq!(
+            account_json(&json!({"plan": "pro"}))["credits"],
+            Value::Null
+        );
     }
 
     #[test]

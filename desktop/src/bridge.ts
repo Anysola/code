@@ -270,6 +270,20 @@ export type Window = { percent: number; resetsAt: string | null }
 /** A saved reset; `keptBecause` is the server's reason it waits (spending it now would change nothing). */
 export type BankedReset = { id: string; expiresAt: string | null; scope: "five_hour" | "both"; keptBecause?: string }
 
+/**
+ * Going on with loaded credits past a full limit. Sent while a window is full, and always once they are on;
+ * absent where they are no option (no plan, a trial, an older server).
+ */
+export type Credits = {
+  on: boolean
+  balance: number
+  /** What `balance` has to reach for the next request. */
+  needed: number
+  /** A window is full and credits pay: `blockedBy` is then null. */
+  paying: boolean
+  stoppedBy: "off" | "balance" | "cap" | null
+}
+
 export type Account =
   | { expired: true; rejected?: string | null }
   | {
@@ -286,6 +300,7 @@ export type Account =
       bank: BankedReset[]
       /** Every saved reset held, soonest to expire first. */
       held: BankedReset[]
+      credits?: Credits | null
       requestsToday: number | null
       /** A promotion an admin is running: unlimited use, or use counted at a multiplier. */
       event: { mode: "unlimited" | "multiplier"; label: string; until: string | null } | null
@@ -1134,6 +1149,8 @@ export type Bridge = {
   usage(days: number): Promise<Usage>
   /** Spends the banked reset that expires first. */
   limitsRedeem(): Promise<Account>
+  /** Turns going on with credits past a full limit on or off. */
+  limitsCredits(on: boolean): Promise<Account>
 
   /** `directory`: the open session's folder, or the app's own when none is open. */
   configGet(directory: string): Promise<AgentConfig>
@@ -1340,6 +1357,7 @@ function tauriBridge(): Bridge {
     deviceRevoke: (id) => invoke("device_revoke", { id }),
     usage: (days) => invoke("usage", { days }),
     limitsRedeem: () => invoke("limits_redeem"),
+    limitsCredits: (on) => invoke("limits_credits", { on }),
     configGet: (directory) => invoke("config_get", { directory }),
     configSet: (directory, patch) => invoke("config_set", { directory, patch }),
     mcpList: (directory) => invoke("mcp_list", { directory }),

@@ -1,12 +1,12 @@
 /** The account's sections: Account (plan, devices), Usage (limits, resets, requests), Billing. */
 import { useEffect, useState } from "react"
 
-import type { Account, Usage, Window as AccountWindow } from "../bridge"
+import type { Account, Credits as CreditsOf, Usage, Window as AccountWindow } from "../bridge"
 import { currentBridge, loadAccount, requireSignIn, setAccount, signOut, useStore } from "../store"
-import { limitsView, NEEDS_PLAN, planName, PLANS_URL, savedResets } from "../tokens"
+import { BILLING_URL, CREDITS_PRICE, creditsLine, limitsView, NEEDS_PLAN, planName, PLANS_URL, savedResets } from "../tokens"
 import { ago, btn, cn, resetsIn } from "../ui"
 import { input } from "./mcp"
-import { Confirm, day, Group, LinkRow, Loaded, message, Row, Section, Segmented, useLoad, Value } from "./controls"
+import { Confirm, day, Group, LinkRow, Loaded, message, Row, Section, Segmented, Toggle, useLoad, Value } from "./controls"
 
 type Live = Extract<Account, { expired: false }>
 
@@ -146,6 +146,7 @@ export function UsageSection() {
           {view.windows && <Limits account={account} />}
           {view.needsPlan && <NeedsPlan />}
           {view.event && account?.event && <Promotion event={account.event} />}
+          {view.resets && account?.credits && <Credits credits={account.credits} />}
           {view.resets && account && <Bank account={account} />}
           <Requests />
         </>
@@ -220,6 +221,31 @@ function Promotion({ event }: { event: NonNullable<Live["event"]> }) {
         label={event.label}
         hint={event.mode === "unlimited" ? `Use isn’t counted${until}` : `Use counts at a lower rate${until}`}
       />
+    </Group>
+  )
+}
+
+/** Going on with loaded credits once a limit is full; packs and the monthly cap are on the web. */
+function Credits({ credits }: { credits: CreditsOf }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const change = async (on: boolean) => {
+    setBusy(true)
+    setError(null)
+    try {
+      setAccount(await currentBridge().limitsCredits(on))
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Group label="Credits" note={error ? <span className="text-danger">{error}</span> : undefined}>
+      <Row label="Keep going past my limits" hint={`Once a limit is full, at ${CREDITS_PRICE}`} id="past-limits">
+        <Toggle labelledBy="past-limits" checked={credits.on} disabled={busy} onChange={(on) => void change(on)} />
+      </Row>
+      <LinkRow label={creditsLine(credits)} url={BILLING_URL} />
     </Group>
   )
 }

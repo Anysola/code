@@ -50,7 +50,7 @@ import {
   worktreeToFolder,
   type Open,
 } from "./store"
-import { limitsView, NEEDS_PLAN, PLANS_URL } from "./tokens"
+import { atLimit, BILLING_URL, limitsView, NEEDS_PLAN, payingLine, PLANS_URL } from "./tokens"
 import { btn, Mark, resetsIn, Spinner, TitleBar, Tooltip, useEscape } from "./ui"
 
 // ---------------------------------------------------------------------------
@@ -98,10 +98,13 @@ export function useBlocked(open: Open): { scope: "five_hour" | "weekly"; resets:
 
 export function Strip({ icon, children, actions }: { icon: ReactNode; children: ReactNode; actions?: ReactNode }) {
   return (
-    <div role="status" className="text-dense mb-2 flex min-h-10 items-center gap-2.5 rounded-xl bg-surface/70 py-1 pr-1.5 pl-3.5">
-      <span className="shrink-0 text-muted">{icon}</span>
-      <span className="min-w-0 flex-1 py-1">{children}</span>
-      {actions && <span className="flex shrink-0 items-center gap-1">{actions}</span>}
+    // Narrow, the buttons go under the words instead of squeezing them.
+    <div role="status" className="text-dense mb-2 flex min-h-10 flex-wrap items-center gap-x-2.5 rounded-xl bg-surface/70 py-1 pr-1.5 pl-3.5">
+      <span className="flex min-w-0 flex-[1_1_15rem] items-center gap-2.5">
+        <span className="shrink-0 text-muted">{icon}</span>
+        <span className="min-w-0 flex-1 py-1">{children}</span>
+      </span>
+      {actions && <span className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">{actions}</span>}
     </div>
   )
 }
@@ -111,23 +114,23 @@ export function Banner({ open }: { open: Open }) {
   const blocked = useBlocked(open)
   const offline = useStore((s) => s.offline)
   const account = useStore((s) => (s.account && !s.account.expired ? (s.account as Signed) : null))
-  const [redeeming, setRedeeming] = useState(false)
+  const [working, setWorking] = useState<"reset" | "credits" | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const usage = useUsage(open.sessionId)
   const windows = useWindows()
   const status = open.status
   if (blocked) {
     const saved = account?.bank.find((r) => r.scope === "both" || (r.scope === "five_hour" && blocked.scope === "five_hour"))
-    const redeem = async () => {
-      if (!saved) return
-      setRedeeming(true)
+    const { detail, offer } = atLimit(account?.credits, !!saved)
+    const goOn = async (how: "reset" | "credits") => {
+      setWorking(how)
       setProblem(null)
       try {
-        setAccount(await currentBridge().limitsRedeem())
+        setAccount(await (how === "reset" ? currentBridge().limitsRedeem() : currentBridge().limitsCredits(true)))
       } catch (e) {
         setProblem(e instanceof Error ? e.message : String(e))
       } finally {
-        setRedeeming(false)
+        setWorking(null)
       }
     }
     return (
@@ -136,9 +139,20 @@ export function Banner({ open }: { open: Open }) {
         actions={
           <>
             {saved && (
-              <button onClick={() => void redeem()} disabled={redeeming} className={btn("secondary", "sm", "gap-2")}>
-                {redeeming && <Spinner className="size-3" />}
+              <button onClick={() => void goOn("reset")} disabled={working !== null} className={btn("secondary", "sm", "gap-2")}>
+                {working === "reset" && <Spinner className="size-3" />}
                 Use a saved reset
+              </button>
+            )}
+            {offer === "turnOn" && (
+              <button onClick={() => void goOn("credits")} disabled={working !== null} className={btn("secondary", "sm", "gap-2")}>
+                {working === "credits" && <Spinner className="size-3" />}
+                Turn on credits
+              </button>
+            )}
+            {offer === "billing" && (
+              <button onClick={() => void currentBridge().openUrl(BILLING_URL).catch(() => {})} className={btn("secondary", "sm")}>
+                Open Billing
               </button>
             )}
             <button onClick={() => openSettings("usage")} className={btn("ghost", "sm", "text-muted")}>
@@ -151,9 +165,7 @@ export function Banner({ open }: { open: Open }) {
           {blocked.scope === "weekly" ? "Weekly limit reached" : "5-hour limit reached"}
           {blocked.resets && <span className="text-muted"> · resets {blocked.resets}</span>}
         </span>
-        <span className="text-2xs block text-muted">
-          {problem ?? (saved ? "Sending waits until it resets, or until you use a saved reset." : "Sending waits until it resets.")}
-        </span>
+        <span className="text-2xs block text-muted">{problem ?? detail}</span>
       </Strip>
     )
   }
@@ -235,6 +247,20 @@ export function Banner({ open }: { open: Open }) {
         }
       >
         {status.error}
+      </Strip>
+    )
+  const paying = payingLine(account?.credits)
+  if (paying)
+    return (
+      <Strip
+        icon={<Wallet className="size-3.5" />}
+        actions={
+          <button onClick={() => openSettings("usage")} className={btn("ghost", "sm", "text-muted")}>
+            See usage
+          </button>
+        }
+      >
+        Limit reached, going on with credits <span className="text-muted">· {paying}</span>
       </Strip>
     )
   return null

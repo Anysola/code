@@ -1415,6 +1415,7 @@ fn main() {
             account::device_revoke,
             account::usage,
             account::limits_redeem,
+            account::limits_credits,
             config::config_get,
             config::config_set,
             servers::mcp_list,
