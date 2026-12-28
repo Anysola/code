@@ -174,7 +174,7 @@ function Panel() {
     }
   }, [])
   const all = useStore((s) => s.sessions)
-  const deleting = useChrome((c) => c.deleting)
+  const hidden = useChrome((c) => c.hidden)
   const openId = useStore((s) => s.open?.sessionId ?? null)
   const commands = useCommands()
   const rows = useMemo<Row[]>(() => {
@@ -182,7 +182,7 @@ function Panel() {
       close()
       f()
     }
-    const sessions = all.filter((s) => !deleting?.ids.has(s.id) && matches(q, s.title, s.directory)).slice(0, q.trim() ? 8 : 5)
+    const sessions = all.filter((s) => !hidden.has(s.id) && matches(q, s.title, s.directory)).slice(0, q.trim() ? 8 : 5)
     return [
       ...sessions.map((s) => ({
         key: s.id,
@@ -206,7 +206,7 @@ function Panel() {
           ),
         })),
     ]
-  }, [q, all, deleting, commands, openId])
+  }, [q, all, hidden, commands, openId])
   useEffect(() => setPicked(null), [q])
   const current = Math.max(0, rows.findIndex((r) => r.key === picked))
   useEffect(() => {

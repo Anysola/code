@@ -42,6 +42,8 @@ type Chrome = {
   forkNotes: Set<string>
   /** Sessions deleted from the window but not yet from the computer. */
   deleting: { ids: Set<string>; rows: SessionRow[]; wasOpen: string | null } | null
+  /** Sessions no list shows: those behind an Undo, and those being deleted now. */
+  hidden: Set<string>
   /** A delete held for a confirm: some of its worktree sessions have changes not applied. */
   deleteAsk: DeleteAsk | null
   /** The editors found, the preferred first; null until read. */
@@ -99,6 +101,7 @@ let chrome: Chrome = {
   budgeting: false,
   forkNotes: readForkNotes(),
   deleting: null,
+  hidden: new Set(),
   deleteAsk: null,
   editors: null,
   updated: null,
@@ -245,6 +248,17 @@ function forget(rows: SessionRow[]) {
 
 let resumed = false
 
+/** Deletes for real; the rows stay hidden until it is done, then a kept one shows again. */
+async function carryOut(rows: SessionRow[]) {
+  const ids = rows.map((r) => r.id)
+  set({ hidden: new Set([...chrome.hidden, ...ids]) })
+  await deleteSessions(rows)
+  forget(rows)
+  const hidden = new Set(chrome.hidden)
+  for (const id of ids) hidden.delete(id)
+  set({ hidden })
+}
+
 /** At start (once per window: a sign-in later mustn't cut an Undo short): deletes a window that
  * went too soon left undone. */
 export async function resumeDeletes() {
@@ -252,28 +266,28 @@ export async function resumeDeletes() {
   resumed = true
   const rows = storedDeletes()
   if (rows.length === 0) return
-  await deleteSessions(rows)
-  forget(rows)
+  await carryOut(rows)
 }
 
 /**
  * Hides the sessions at once and deletes them for real after a few seconds, unless undone.
- * `openId`: the session open now, which closes if it is one of them (Undo opens it again).
+ * The session open now closes if it is one of them (Undo opens it again).
  */
-export function deleteLater(rows: SessionRow[], openId: string | null) {
+export function deleteLater(rows: SessionRow[]) {
   if (rows.length === 0) return
   // A delete still waiting goes through first: only the latest can be undone.
   void flushDeletes()
+  const openId = openNow()?.sessionId
   const open = openId && rows.some((r) => r.id === openId) ? openId : null
   if (open) closeSession()
   remember(rows)
-  set({ deleting: { ids: new Set(rows.map((r) => r.id)), rows, wasOpen: open } })
+  const ids = new Set(rows.map((r) => r.id))
+  set({ deleting: { ids, rows, wasOpen: open }, hidden: new Set([...chrome.hidden, ...ids]) })
   timer = setTimeout(() => void flushDeletes(), UNDO_FOR)
 }
 
 export type DeleteAsk = {
   rows: SessionRow[]
-  openId: string | null
   /** The worktree sessions whose changes would go; `files` null when they couldn't be counted. */
   lost: { row: SessionRow; files: number | null }[]
 }
@@ -282,11 +296,11 @@ export type DeleteAsk = {
  * Delete from the sidebar or the header: at once behind an Undo, unless a worktree session among
  * them has changes not applied to the main folder; then a confirm says what goes first.
  */
-export async function askDelete(rows: SessionRow[], openId: string | null) {
+export async function askDelete(rows: SessionRow[]) {
   if (rows.length === 0) return
   const lost = await unappliedOf(rows)
-  if (lost.length === 0) deleteLater(rows, openId)
-  else set({ deleteAsk: { rows, openId, lost } })
+  if (lost.length === 0) deleteLater(rows)
+  else set({ deleteAsk: { rows, lost } })
 }
 
 /** The confirm's answer: delete (behind the usual Undo), or keep them. */
@@ -294,7 +308,7 @@ export function answerDelete(go: boolean) {
   const ask = chrome.deleteAsk
   if (!ask) return
   set({ deleteAsk: null })
-  if (go) deleteLater(ask.rows, ask.openId)
+  if (go) deleteLater(ask.rows)
 }
 
 /** "Review & apply" from the confirm: the session opens with its Review. */
@@ -310,7 +324,7 @@ export function undoDelete() {
   if (!d) return
   clearTimeout(timer)
   forget(d.rows)
-  set({ deleting: null })
+  set({ deleting: null, hidden: new Set([...chrome.hidden].filter((id) => !d.ids.has(id))) })
   const back = d.rows.find((r) => r.id === d.wasOpen)
   if (back) void openSession(back)
 }
@@ -321,9 +335,8 @@ export async function flushDeletes() {
   if (!d) return
   clearTimeout(timer)
   set({ deleting: null })
-  // A running session is kept, and the store's notice says why; its row comes back with the list.
-  await deleteSessions(d.rows)
-  forget(d.rows)
+  // A running session is kept, and the store's notice says why.
+  await carryOut(d.rows)
 }
 
 if (typeof window !== "undefined") {

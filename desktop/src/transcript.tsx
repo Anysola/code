@@ -1542,8 +1542,12 @@ function QuestionCard({ asked }: { asked: Asked }) {
             })}
             <input
               value={other[i]}
-              onChange={(e) => setOther((all) => all.map((v, j) => (j === i ? e.target.value : v)))}
-              onFocus={() => !q.multiple && setPicked((all) => all.map((l, j) => (j === i ? [] : l)))}
+              onChange={(e) => {
+                const typed = e.target.value
+                setOther((all) => all.map((v, j) => (j === i ? typed : v)))
+                // Typing an answer drops the picked one; Tab passing through the field doesn't.
+                if (!q.multiple && typed.trim()) setPicked((all) => all.map((l, j) => (j === i ? [] : l)))
+              }}
               placeholder="Something else"
               aria-label={`Your own answer to: ${q.question}`}
               className="h-9 rounded-lg bg-background/60 px-3 text-sm outline-none placeholder:text-field-placeholder focus-visible:status-focused-field"
@@ -1613,7 +1617,7 @@ function doing(items: Item[]): string | null {
 }
 
 /** Kinds the banner over the composer explains, with its own way out. */
-const BANNERED = new Set(["limit", "offline", "auth", "model"])
+const BANNERED = new Set(["limit", "offline", "auth", "access", "model"])
 
 function StatusLine({ open, waiting, streaming }: { open: Open; waiting: boolean; streaming: boolean }) {
   const status: Status = open.status

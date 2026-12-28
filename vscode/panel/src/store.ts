@@ -966,6 +966,8 @@ function adopt(sessionId: string) {
 export async function compact() {
   const chat = state.chat
   if (!chat?.sessionId) return set({ notice: "There's nothing to compact yet." })
+  // The core refuses it, and the refusal would show in place of the turn that goes on.
+  if (chat.status.kind === "working" || chat.status.kind === "retrying") return set({ notice: "Wait for the current turn to end, or stop it, before compacting." })
   setChat({ status: { kind: "working", since: Date.now() } })
   try {
     await invoke("compact", { directory: chat.directory, sessionId: chat.sessionId })
@@ -1161,18 +1163,20 @@ export async function retry() {
 }
 
 /** `/build`: the session's agent becomes Build. Leaving Plan, the picker goes back to the mode used before it; otherwise
- * the mode stays (Ask stays Ask). */
-export async function chooseBuild() {
+ * the mode stays (Ask stays Ask). False when the session kept the agent it had. */
+export async function chooseBuild(): Promise<boolean> {
   if (state.mode === "plan") return pickMode(beforePlan ?? (state.settings.defaultMode === "plan" ? "edits" : state.settings.defaultMode))
   const chat = state.chat
   if (!chat?.sessionId) {
     if (state.info) set({ info: { ...state.info, agent: "build" } })
-    return
+    return true
   }
   try {
     await invoke("select_agent", { directory: chat.directory, sessionId: chat.sessionId, agent: "build" })
+    return true
   } catch (e) {
     set({ notice: message(e) })
+    return false
   }
 }
 
@@ -1180,7 +1184,8 @@ export async function chooseBuild() {
 export async function buildPlan() {
   const chat = state.chat
   if (!chat?.sessionId) return
-  await chooseBuild()
+  // Still in Plan: the go-ahead would only be planned again.
+  if (!(await chooseBuild())) return
   if (state.chat?.sessionId === chat.sessionId) await send("Go ahead with the plan.", false, [])
 }
 
@@ -1305,17 +1310,19 @@ export async function addMemory(scope: MemoryScope, text: string): Promise<boole
 /** The mode in use before Plan was picked, to go back to when Plan ends. */
 let beforePlan: Mode | null = null
 
-export async function pickMode(mode: PickedMode) {
+/** False when it didn't apply to the open session. */
+export async function pickMode(mode: PickedMode): Promise<boolean> {
   const chat = state.chat
-  const planning = state.mode === "plan"
+  const before = state.mode
+  const planning = before === "plan"
   if (mode === "plan" && !planning) beforePlan = state.mode as Mode
   set({ mode })
   persist()
-  if (!chat) return
+  if (!chat) return true
   if (!chat.sessionId) {
     // The new session starts with it.
     if (state.info) set({ info: { ...state.info, agent: mode === "plan" ? "plan" : planning ? "build" : state.info.agent } })
-    return
+    return true
   }
   try {
     if (mode === "plan") await invoke("select_agent", { directory: chat.directory, sessionId: chat.sessionId, agent: "plan" })
@@ -1323,8 +1330,15 @@ export async function pickMode(mode: PickedMode) {
       await invoke("set_mode", { directory: chat.directory, sessionId: chat.sessionId, mode })
       if (planning) await invoke("select_agent", { directory: chat.directory, sessionId: chat.sessionId, agent: "build" })
     }
+    return true
   } catch (e) {
+    // Into or out of Plan: the session kept its agent, so the picker shows that one again.
+    if ((mode === "plan" || planning) && state.mode === mode && state.chat?.sessionId === chat.sessionId) {
+      set({ mode: before })
+      persist()
+    }
     set({ notice: `That mode didn't apply to this session. ${message(e)}` })
+    return false
   }
 }
 

@@ -331,6 +331,9 @@ kbd,
 }
 
 /* Settings, Appearance: long lines in diffs and code blocks wrap instead of scrolling. */
+html[data-wrap-code] .diff-lines {
+  width: auto;
+}
 html[data-wrap-code] .code-line {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

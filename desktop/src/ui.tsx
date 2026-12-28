@@ -165,7 +165,9 @@ export function DiffView({
   const lines = parsePatch(patch)
   const [writing, setWriting] = useState<number | null>(null)
   return (
-    <div className={cn("overflow-x-auto font-mono text-xs leading-[1.6rem]", className)}>
+    <div className={cn("@container overflow-x-auto font-mono text-xs leading-[1.6rem]", className)}>
+      {/* As wide as its longest line, so a line's colour doesn't end where the card does. */}
+      <div className={cn("diff-lines min-w-full", !wrap && "w-max")}>
       {lines.map((l, i) => {
         const number = l.kind === "del" ? l.old : l.new
         const own =
@@ -176,7 +178,7 @@ export function DiffView({
           <div key={i}>
             <DiffRow l={l} wrap={wrap} onComment={comments && l.kind !== "hunk" ? () => setWriting(i) : undefined} />
             {own.map((c) => (
-              <div key={c.id} className="text-dense flex items-start gap-2 bg-default/40 py-2 pr-3 pl-18 font-sans">
+              <div key={c.id} className="text-dense sticky left-0 flex w-[100cqw] items-start gap-2 bg-default/40 py-2 pr-3 pl-18 font-sans">
                 <span className="min-w-0 flex-1 whitespace-pre-wrap">{c.text}</span>
                 <Tooltip label="Remove comment">
                   <button
@@ -201,6 +203,7 @@ export function DiffView({
           </div>
         )
       })}
+      </div>
     </div>
   )
 }
@@ -208,14 +211,14 @@ export function DiffView({
 function CommentBox({ onAdd, onCancel }: { onAdd: (text: string) => void; onCancel: () => void }) {
   const [text, setText] = useState("")
   return (
-    <div className="bg-default/40 py-2 pr-3 pl-18 font-sans">
+    <div className="sticky left-0 w-[100cqw] bg-default/40 py-2 pr-3 pl-18 font-sans">
       <textarea
         autoFocus
         value={text}
         rows={2}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && text.trim()) {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && text.trim()) {
             e.preventDefault()
             onAdd(text.trim())
           } else if (e.key === "Escape") {
@@ -286,7 +289,7 @@ export function ago(ms: number) {
   if (s < 3600) return `${Math.floor(s / 60)}m ago`
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`
   if (s < 7 * 86400) return `${Math.floor(s / 86400)}d ago`
-  return new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })
+  return new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
 }
 
 export function folderName(directory: string) {
@@ -430,10 +433,14 @@ export function Popover({
       setPlace({ top, left, maxHeight: room, minWidth: matchWidth ? a.width : undefined })
     }
     measure()
+    // What it holds can grow or shrink while it is open (a model with effort levels, an error).
+    const watch = new ResizeObserver(measure)
+    for (const el of [panel, ...panel.children]) watch.observe(el)
     window.addEventListener("resize", measure)
     // A scrolling list under an open row menu: the menu follows its row.
     document.addEventListener("scroll", measure, true)
     return () => {
+      watch.disconnect()
       window.removeEventListener("resize", measure)
       document.removeEventListener("scroll", measure, true)
     }
@@ -634,7 +641,7 @@ export function resetsIn(iso: string | null) {
   if (!iso) return null
   const ms = Date.parse(iso) - Date.now()
   if (!Number.isFinite(ms) || ms <= 0) return null
-  const m = Math.round(ms / 60_000)
+  const m = Math.max(1, Math.round(ms / 60_000))
   if (m < 60) return `in ${m}m`
   const h = Math.floor(m / 60)
   if (h < 24) return `in ${h}h ${m % 60}m`

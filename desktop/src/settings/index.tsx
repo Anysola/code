@@ -66,8 +66,11 @@ export function Settings({ section }: { section: SettingsSection }) {
   useEffect(() => {
     void reloadPrefs()
   }, [])
+  const list = useRef<HTMLElement>(null)
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0 })
+    // Opened on a section below a short window's edge: its name shows in the list.
+    list.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" })
   }, [section])
   // Escape goes back, unless a menu, a confirm or a field took it first: in a text field the
   // first Escape leaves the field.
@@ -89,7 +92,7 @@ export function Settings({ section }: { section: SettingsSection }) {
             </button>
           </div>
         </TitleBar>
-        <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pt-3 pb-3" aria-label="Settings">
+        <nav ref={list} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pt-3 pb-3" aria-label="Settings">
           {nav.map((g) => (
             <div key={g.group}>
               <div className="text-2xs flex h-7 items-center px-2 font-medium tracking-wide text-muted">{g.group}</div>

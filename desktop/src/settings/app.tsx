@@ -189,11 +189,11 @@ export function VersionRow({ version }: { version: string }) {
         {available ? (
           <button
             onClick={() => void installUpdate()}
-            disabled={available.installing}
+            disabled={available.installing || available.waiting}
             className={btn("primary", "sm", "gap-1.5")}
           >
-            {available.installing ? <Spinner className="size-3.5 text-accent-foreground" /> : <ArrowDownToLine className="size-3.5" />}
-            {available.installing ? "Installing…" : `Update to ${available.version}`}
+            {available.installing || available.waiting ? <Spinner className="size-3.5 text-accent-foreground" /> : <ArrowDownToLine className="size-3.5" />}
+            {available.installing ? "Installing…" : available.waiting ? "Finishes after the running turn" : `Update to ${available.version}`}
           </button>
         ) : (
           <button

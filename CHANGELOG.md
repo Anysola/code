@@ -4,6 +4,25 @@ Anysola Code releases, newest first. OpenCode's changelog up to 2.2.5 is in
 [UPSTREAM-CHANGELOG.md](https://github.com/Anysola/code/blob/legacy-0.5/UPSTREAM-CHANGELOG.md) on the `legacy-0.5`
 branch.
 
+## 1.11.4
+
+- **The header no longer runs into itself:** the session's name, the branch and the buttons keep apart at every window
+  width; with less room the labels shorten first.
+- **A reply keeps its beginning:** opening another session while a reply is being written, then coming back, shows it
+  from the start. Clicking the session that is already open no longer reloads it.
+- **Plan shows only when the session is in Plan:** if switching the mode fails, the picker goes back, and "Build this
+  plan" doesn't send. Desktop and VS Code.
+- **`/compact` during a turn says to wait** instead of showing an error over the turn that goes on. Desktop and VS Code.
+- **An update set to install after the running turn stays set** when the app checks for updates meanwhile, and Settings
+  says it is waiting.
+- **Deleted sessions stay gone:** they no longer show again for a moment while their worktree is removed, and a delete
+  no longer closes a different session you opened meanwhile.
+- **Smaller fixes on desktop:** a new session in a folder whose worktree session was open shows its branch; a
+  subagent's sheet closes when you change sessions and hears that it was stopped; a picked answer survives Tab; text
+  can be dragged into the message box; Enter that ends an IME composition doesn't send; a diff's colours reach the end
+  of long lines; the model menu stays on its button; "Reconnecting" ends when the reply starts with a tool; the context
+  meter follows its setting; an account error shows once; dates in the session list are local.
+
 ## 1.11.3
 
 - **A plan bought in the browser shows at once:** desktop and VS Code read the account again when you come back to the

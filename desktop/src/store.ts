@@ -143,6 +143,9 @@ const DRAFTS_KEY = "anysola.drafts"
 /** A new session's draft that nobody came back to goes after this long. */
 const DRAFT_DAYS = 21
 
+/** The most sessions the shell lists (`SESSION_LIST` in main.rs). */
+const LISTED = 200
+
 /** When each draft last changed (read before `state` is made, so declared here). */
 const draftAt = new Map<string, number>()
 
@@ -388,10 +391,33 @@ let state: State = {
 
 const listeners = new Set<() => void>()
 
+/** Replies being written in sessions that aren't open, by session: the core stores a block's text
+ * only at its end, so what came before is lost unless it is kept here until the session opens. */
+const away = new Map<string, Open["live"]>()
+
+function takeAway(sessionId: string): Open["live"] {
+  const live = away.get(sessionId) ?? []
+  away.delete(sessionId)
+  return live
+}
+
+/** `live` with one more piece of the text under `key`. */
+function grown(live: Open["live"], key: string, kind: "text" | "reasoning", text: string): Open["live"] {
+  const at = live.findIndex((l) => l.key === key)
+  if (at < 0) return [...live, { key, kind, text }]
+  return live.map((l, i) => (i === at ? { ...l, text: l.text + text } : l))
+}
+
 const NO_COMMENTS: Comment[] = []
 
 function set(patch: Partial<State> | ((s: State) => Partial<State>)) {
   const p = typeof patch === "function" ? patch(state) : patch
+  // Leaving a session mid-reply: what was written so far waits for the way back.
+  const left = state.open
+  if ("open" in p && left?.sessionId && left.sessionId !== p.open?.sessionId) {
+    const text = left.live.filter((l) => l.kind === "text")
+    if (text.length) away.set(left.sessionId, text)
+  }
   // A new notice drops the last one's link unless it brings its own.
   state = { ...state, ...("notice" in p && !("noticeLink" in p) ? { noticeLink: null } : {}), ...p }
   // The comments shown are the open view's draft's: they follow it in and out of sessions.
@@ -476,6 +502,8 @@ if (typeof window !== "undefined") {
 function pruneDrafts(sessions: SessionRow[]) {
   // A session made a moment ago may not be in a list read just before.
   if (creating > 0) return
+  // The list holds the latest sessions only: when it is full, one not in it may just be older.
+  if (sessions.length >= LISTED) return
   const ids = new Set(sessions.map((r) => r.id))
   const keep = state.open ? draftKey(state.open) : null
   const gone = Object.keys(state.drafts).filter((k) => !k.startsWith("new:") && !ids.has(k) && k !== keep && !unsent.has(k))
@@ -600,10 +628,15 @@ let started = false
 /** How often a running window looks for a new version. */
 const UPDATE_EVERY = 6 * 3_600_000
 
+/** What a check found; an install under way, or one waiting for the running turns, goes on. */
+function foundUpdate(update: UpdateCheck) {
+  set((s) => (s.update?.installing ? {} : { update: s.update?.waiting && update.available ? { ...update, waiting: true } : update }))
+}
+
 async function checkUpdate() {
   if (state.update?.installing || !getPrefs().general.checkUpdates) return
   try {
-    set({ update: await bridge.updateCheck() })
+    foundUpdate(await bridge.updateCheck())
   } catch {
     // Offline or no release yet: the next check tries again.
   }
@@ -613,7 +646,7 @@ async function checkUpdate() {
 export async function checkUpdateNow(): Promise<UpdateCheck | string> {
   try {
     const update = await bridge.updateCheck()
-    if (!state.update?.installing) set({ update })
+    foundUpdate(update)
     return update
   } catch (e) {
     return message(e)
@@ -788,18 +821,23 @@ export async function signOut() {
     }
     // What was typed belongs to the account that typed it.
     unsent.clear()
+    starting.clear()
+    sentQueued.clear()
     draftAt.clear()
     set({
       auth: "signed-out",
       account: null,
       sessions: [],
       open: null,
+      peek: null,
+      asides: {},
       permissions: [],
       questions: [],
       forms: [],
       settings: null,
       drafts: {},
     })
+    away.clear()
     writeDrafts()
   } catch (e) {
     set({ notice: message(e) })
@@ -873,9 +911,14 @@ function turnStart(items: Item[]): number | null {
 }
 
 export async function openSession(row: SessionRow) {
+  // Open already: reading it again would blank it, and lose a reply being written.
+  if (state.open?.sessionId === row.id && state.open.info) {
+    if (state.peek) set({ peek: null })
+    return
+  }
   // The row's worktree until the core's answer: the git menu reads where the session works.
   if (!(row.id in state.worktrees)) set((s) => ({ worktrees: { ...s.worktrees, [row.id]: row.worktree ?? null } }))
-  set({ open: blankView(row.directory, row.id, row.title) })
+  set({ open: { ...blankView(row.directory, row.id, row.title), live: takeAway(row.id) }, peek: null })
   void refreshGit(row.directory)
   void loadWorktreeInfo(row.directory)
   if (worktreeOf(state, row.id)) void loadSetup(row.directory, row.id)
@@ -894,6 +937,8 @@ export async function openSession(row: SessionRow) {
     setOpen(
       (o) => ({
         ...(latest(n) ? viewPatch(opened.view, o) : {}),
+        // Nothing runs: whatever was being written is stored, or was cut off.
+        ...(opened.busy || isRunning(o) ? {} : { live: [] }),
         info: opened.info,
         title: opened.session.title,
         loading: false,
@@ -916,11 +961,12 @@ export async function newSession(directory?: string) {
   // A new session starts in the mode Settings names; "last" keeps the composer's.
   const startMode = getPrefs().general.startMode
   if (startMode !== "last" && startMode !== state.mode) set({ mode: startMode })
-  void refreshGit(directory)
   void loadWorktreeInfo(directory)
   const open = blankView(directory, null, "New session")
   const view = { key: open.key }
-  set({ open })
+  set({ open, peek: null })
+  // Once the view is this folder's: before, a worktree session open here would be read instead.
+  void refreshGit(directory)
   try {
     const info = await bridge.folderInfo(directory)
     setOpen({ info }, view)
@@ -1285,7 +1331,8 @@ function adopt(target: string | { key: string }, sessionId: string, directory: s
     unsent.delete(from)
     unsent.set(sessionId, [...(unsent.get(sessionId) ?? []), ...moved])
   }
-  setOpen({ sessionId }, target)
+  // Its reply may have begun before this answer.
+  if (showing(target)) setOpen({ sessionId, live: takeAway(sessionId) }, target)
   void loadSessions()
   const e = early.get(sessionId)
   early.delete(sessionId)
@@ -1728,6 +1775,11 @@ export async function compact() {
     set({ notice: "There’s nothing to compact yet." })
     return
   }
+  // The core refuses it, and the refusal would show in place of the turn that goes on.
+  if (isRunning(open)) {
+    set({ notice: "Wait for the current turn to end, or stop it, before compacting." })
+    return
+  }
   const sessionId = open.sessionId
   setOpen({ status: { kind: "working" }, started: Date.now(), stopping: false }, sessionId)
   touch(sessionId)
@@ -1738,22 +1790,28 @@ export async function compact() {
   }
 }
 
-/** The session's agent (Build, Plan…); a new session takes it with its first prompt. */
-export async function chooseAgent(agent: string) {
+/** The session's agent (Build, Plan…); a new session takes it with its first prompt. False when
+ * the switch failed: the session goes on with the agent it had, and so does the composer. */
+export async function chooseAgent(agent: string): Promise<boolean> {
   const open = state.open
-  if (!open?.info || open.info.agent === agent) return
+  if (!open?.info) return false
+  if (open.info.agent === agent) return true
   if (!open.sessionId) {
     setOpen({ info: { ...open.info, agent } }, whose(open))
-    return
+    return true
   }
   const sessionId = open.sessionId
+  const before = open.info.agent
   // Shown at once; the core records the switch.
   setOpen((o) => ({ info: o.info && { ...o.info, agent } }), sessionId)
   try {
     const info = await bridge.selectAgent(open.directory, sessionId, agent)
     setOpen((o) => ({ info: { ...info, fiveHour: info.fiveHour ?? o.info?.fiveHour ?? null } }), sessionId)
+    return true
   } catch (e) {
+    setOpen((o) => ({ info: o.info?.agent === agent ? { ...o.info, agent: before } : o.info }), sessionId)
     set({ notice: message(e) })
+    return false
   }
 }
 
@@ -1762,7 +1820,8 @@ export async function buildPlan() {
   const open = state.open
   if (!open?.sessionId) return
   const sessionId = open.sessionId
-  await chooseAgent("build")
+  // Still in Plan: the go-ahead would only be planned again.
+  if (!(await chooseAgent("build"))) return
   // Another session may be open by now: the go-ahead still goes to the plan's own.
   const text = "Go ahead with the plan."
   if (state.open?.sessionId === sessionId) await send(text)
@@ -2615,9 +2674,11 @@ function onEvent(e: CoreEvent) {
   const here = state.open?.sessionId === id
   if (LIFECYCLE.has(e.type)) {
     touch(id)
+    // A turn's start or end: nothing written before it is still being written.
+    away.delete(id)
     if (!here && creating > 0) early.set(id, e)
   }
-  if (state.peek?.sessionId === id && (e.type === "changed" || e.type === "done" || e.type === "failed"))
+  if (state.peek?.sessionId === id && (e.type === "changed" || (LIFECYCLE.has(e.type) && e.type !== "started")))
     void refreshPeek()
   switch (e.type) {
     case "started": {
@@ -2632,15 +2693,13 @@ function onEvent(e: CoreEvent) {
     }
     case "text":
     case "reasoning":
-      if (!here) break
-      setOpen((o) => {
-        const key = `${e.messageId}:${e.ordinal}`
-        const live = [...o.live]
-        const at = live.findIndex((l) => l.key === key)
-        if (at >= 0) live[at] = { ...live[at], text: live[at].text + e.text }
-        else live.push({ key, kind: e.type, text: e.text })
-        return { live, status: { kind: "working" } }
-      }, id)
+      if (!here) {
+        // A subagent's isn't kept: its sheet shows stored text only.
+        if (e.type === "text" && (creating > 0 || state.sessions.some((r) => r.id === id)))
+          away.set(id, grown(away.get(id) ?? [], `${e.messageId}:${e.ordinal}`, e.type, e.text))
+        break
+      }
+      setOpen((o) => ({ live: grown(o.live, `${e.messageId}:${e.ordinal}`, e.type, e.text), status: { kind: "working" } }), id)
       break
     case "changed":
       if (here) {
@@ -2653,6 +2712,8 @@ function onEvent(e: CoreEvent) {
       break
     case "toolInput":
       set((s) => ({ inputs: { ...s.inputs, [e.callId]: e } }))
+      // A retried step that starts with a tool call sends no text to say it is back.
+      if (here) setOpen((o) => (o.status.kind === "retrying" ? { status: { kind: "working" } } : {}), id)
       break
     case "toolOutput":
       set((s) => ({ outputs: { ...s.outputs, [e.callId]: e } }))

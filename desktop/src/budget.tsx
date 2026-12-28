@@ -127,7 +127,7 @@ function Meter({ u }: { u: SessionUsage & { budget: number } }) {
 
 /** Spent against the budget, by the header's other controls; nothing without one (unless the
  * editor was asked for, which then opens from here). */
-export function HeaderBudget({ open }: { open: Open }) {
+export function HeaderBudget({ open, compact = false }: { open: Open; compact?: boolean }) {
   const usage = useUsage(open.sessionId)
   const editing = useChrome((c) => c.budgeting)
   const windows = useWindows()
@@ -136,8 +136,8 @@ export function HeaderBudget({ open }: { open: Open }) {
   if (!windows || !open.sessionId || (usage?.budget == null && !editing)) return null
   const spent = usage && usage.budget !== null ? (usage as SessionUsage & { budget: number }) : null
   return (
-    <div className="relative">
-      <Tooltip label="Session budget, share of the 5-hour window">
+    <div className="relative shrink-0">
+      <Tooltip label={spent && compact ? `Session budget: ${pct(spent.total)} of ${spent.budget}% of the 5-hour window` : "Session budget, share of the 5-hour window"}>
         <button
           onClick={() => editBudget(!editing)}
           aria-label="Session budget"
@@ -146,7 +146,7 @@ export function HeaderBudget({ open }: { open: Open }) {
           {spent ? (
             <>
               <Meter u={spent} />
-              {pct(spent.total)} of {spent.budget}%
+              {!compact && `${pct(spent.total)} of ${spent.budget}%`}
             </>
           ) : (
             "Budget"

@@ -153,13 +153,13 @@ export function GitMenu({ open, compact = false }: { open: Open; compact?: boole
   const changed = git.files.length
   const conflicts = git.unmerged?.length ?? 0
   return (
-    <div className="relative shrink-0">
+    <div className={cn("relative", compact ? "min-w-0" : "shrink-0")}>
       <Tooltip label="Branch and changes">
         <button
           onClick={() => setShow(!show)}
           aria-expanded={show}
           aria-label={`Branch ${git.branch || "none"}, ${changed} changed`}
-          className={btn("ghost", "sm", cn("gap-1.5 text-muted", compact ? "max-w-36" : "max-w-56"))}
+          className={btn("ghost", "sm", cn("gap-1.5 text-muted", compact ? "w-full max-w-36 min-w-0" : "max-w-56"))}
         >
           <GitBranch className="size-3.5 shrink-0" />
           <span className="min-w-0 flex-1 truncate font-mono text-xs">{git.branch || "no branch"}</span>
@@ -199,13 +199,13 @@ function WorktreeMenu({ open, worktree, compact }: { open: Open; worktree: Sessi
   const trouble = worktreeTrouble(worktree)
   const base = `${worktree.baseBranch ?? "a detached commit"}@${worktree.baseCommit.slice(0, 7)}`
   return (
-    <div className="relative shrink-0">
+    <div className={cn("relative", compact ? "min-w-0" : "shrink-0")}>
       <Tooltip label="This session’s worktree">
         <button
           onClick={() => setShow(!show)}
           aria-expanded={show}
           aria-label={`Worktree branch ${worktree.branch}${trouble ? `, ${trouble.toLowerCase()}` : ""}`}
-          className={btn("ghost", "sm", cn("gap-1.5 text-muted", compact ? "max-w-40" : "max-w-64"))}
+          className={btn("ghost", "sm", cn("gap-1.5 text-muted", compact ? "w-full max-w-40 min-w-0" : "max-w-64"))}
         >
           <BranchName worktree={worktree} className="flex-1 text-xs" hint={false} />
           {/* The count stays whole: only the branch gives way. */}
@@ -669,9 +669,10 @@ export function Review({ open, onClose }: { open: Open; onClose: () => void }) {
   // While its folder is being made again there is nothing to read yet; once ready it reads again.
   const readable = !worktree || (worktree.state !== "missing" && worktree.state !== "preparing")
   // A worktree's diff moves with its base (bringing the base in, an apply), and comes back with a recreated folder.
+  const done = changedFiles(open).reduce((n, f) => n + f.diffs.length, 0)
   useEffect(() => {
     if (readable) reload()
-  }, [reload, readable, open.items.length, worktree?.baseCommit])
+  }, [reload, readable, open.items.length, done, worktree?.baseCommit])
   const panel = useRef<HTMLDivElement>(null)
   useEscape(panel, onClose)
   const edits = changedFiles(open)

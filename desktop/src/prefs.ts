@@ -244,9 +244,13 @@ export async function reloadPrefs(): Promise<void> {
 // The send key
 // ---------------------------------------------------------------------------
 
-/** Whether this key sends (or allows) under the send preference; Shift Enter is always a new line. */
-export function isSendKey(e: { key: string; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }, send = prefs.conversation.send) {
-  if (e.key !== "Enter" || e.shiftKey) return false
+/** Whether this key sends (or allows) under the send preference; Shift Enter is always a new line,
+ * and an Enter that ends an IME composition only picks its word. */
+export function isSendKey(
+  e: { key: string; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; nativeEvent?: { isComposing: boolean } },
+  send = prefs.conversation.send
+) {
+  if (e.key !== "Enter" || e.shiftKey || e.nativeEvent?.isComposing) return false
   return send === "enter" || e.ctrlKey || e.metaKey
 }
 

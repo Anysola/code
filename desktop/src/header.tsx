@@ -109,24 +109,55 @@ export function SidebarToggle({ hidden }: { hidden: boolean }) {
 }
 
 /**
- * The header gives way as it narrows so the title stays readable: under ROOMY the editor button
- * keeps only its icon, under WIDE the folder goes, under NARROW "Review changes" keeps its counts.
+ * The header gives way, a step at a time, until the title has room beside its controls: first the
+ * editor button keeps only its icon, then the folder goes, then the branch, the budget and
+ * "Review changes" shorten, and last the editor button goes (the ⋯ menu has it). Measured, not by
+ * the window's width: a long branch or a budget takes as much as a narrow window does.
  */
-const WIDE = 960
-const NARROW = 760
-/** The editor's name needs this much more. */
-const ROOMY = 1000
+const TIGHTEST = 4
+/** A long title counts as this wide: past it, it is cut before a control gives way. */
+const TITLE_ROOM = 208
+/** What the title keeps once the branch shortens too. */
+const TITLE_LEAST = 96
+
+/** How far the header has given way (0: all of it shows), settled before it is painted. */
+function useFit(title: string, folder: string, renaming: boolean) {
+  const bar = useRef<HTMLDivElement>(null)
+  const left = useRef<HTMLDivElement>(null)
+  const right = useRef<HTMLDivElement>(null)
+  const [fit, setFit] = useState({ level: 0, n: 0 })
+  // Anything that takes or gives room starts over from all of it.
+  const again = useCallback(() => setFit((f) => ({ level: 0, n: f.n + 1 })), [])
+  useLayoutEffect(again, [again, title, folder, renaming])
+  useLayoutEffect(() => {
+    const watch = new ResizeObserver(again)
+    for (const el of [bar.current, right.current]) if (el) watch.observe(el)
+    return () => watch.disconnect()
+  }, [again])
+  useLayoutEffect(() => {
+    const l = left.current
+    const r = right.current
+    if (!l || !r || fit.level >= TIGHTEST) return
+    const need =
+      fit.level >= 3
+        ? TITLE_LEAST
+        : [...l.children].reduce((sum, el, i) => {
+            const natural = el.scrollWidth
+            return sum + (i === 0 ? (renaming ? 160 : Math.min(natural, TITLE_ROOM)) : 12 + natural)
+          }, 0)
+    if (l.clientWidth < need || r.scrollWidth > r.clientWidth) setFit((f) => ({ ...f, level: f.level + 1 }))
+  }, [fit, renaming])
+  return { bar, left, right, level: fit.level }
+}
 
 export function SessionHeader({ open }: { open: Open }) {
   const hidden = useChrome((c) => c.sidebarHidden)
   const terminalOpen = useChrome((c) => c.terminalOpen)
   const previewOpen = useChrome((c) => c.previewOpen)
   const { files, add, del } = useChangeCounts(open)
-  const bar = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(1280)
-  const narrow = width < NARROW
-  const wide = width >= WIDE
   const [renaming, setRenaming] = useState(false)
+  const { bar, left, right, level } = useFit(open.title, open.directory, renaming)
+  const narrow = level >= 3
   // A worktree session's files (the editor, the folder) are in its worktree.
   const place = useWorkDir(open)
   // Its files are gone: nothing to review there.
@@ -134,13 +165,6 @@ export function SessionHeader({ open }: { open: Open }) {
     const w = worktreeOf(s, open.sessionId)
     return w?.state === "discarded" || w?.state === "missing"
   })
-  useLayoutEffect(() => {
-    const el = bar.current
-    if (!el) return
-    const watch = new ResizeObserver(() => setWidth(el.offsetWidth))
-    watch.observe(el)
-    return () => watch.disconnect()
-  }, [])
   useEffect(() => setRenaming(false), [open.sessionId])
   return (
     <div ref={bar}>
@@ -160,19 +184,19 @@ export function SessionHeader({ open }: { open: Open }) {
             </Tooltip>
           </div>
         )}
-        <div className="flex min-w-0 flex-1 items-center gap-3">
+        <div ref={left} className={cn("flex flex-1 items-center gap-3", narrow ? "min-w-24" : "min-w-0")}>
           {renaming && open.sessionId ? (
             <TitleInput open={open} onDone={() => setRenaming(false)} />
           ) : (
             <h1
-              className="min-w-28 truncate text-sm font-medium"
+              className="min-w-0 truncate text-sm font-medium"
               title={open.title}
             >
               {open.title}
             </h1>
           )}
-          {wide && (
-            <span className="text-2xs flex min-w-0 shrink-[2] items-center gap-1 text-muted" title={place}>
+          {level < 2 && (
+            <span className="text-2xs flex max-w-48 shrink-0 items-center gap-1 text-muted" title={place}>
               <FolderClosed className="size-3 shrink-0" strokeWidth={1.75} />
               <span className="truncate">
                 <PlaceLabel directory={open.directory} />
@@ -180,15 +204,15 @@ export function SessionHeader({ open }: { open: Open }) {
             </span>
           )}
         </div>
-        <div className="mr-2 ml-3 flex shrink-0 items-center gap-1">
-          <EditorButton directory={place} compact={width < ROOMY} />
+        <div ref={right} className={cn("mr-2 ml-3 flex items-center gap-1", narrow ? "min-w-0" : "shrink-0")}>
+          {level < TIGHTEST && <EditorButton directory={place} compact={level >= 1} />}
           <Tooltip label={terminalOpen ? "Hide terminal" : "Show terminal"} keys={KEYS.terminal}>
             <button
               type="button"
               onClick={() => toggleTerminal()}
               aria-label={terminalOpen ? "Hide terminal" : "Show terminal"}
               aria-pressed={terminalOpen}
-              className={btn("ghost", "sm", terminalOpen ? "bg-default/45 text-foreground" : "text-muted", true)}
+              className={btn("ghost", "sm", cn("shrink-0", terminalOpen ? "bg-default/45 text-foreground" : "text-muted"), true)}
             >
               <TerminalIcon className="size-4" strokeWidth={1.75} />
             </button>
@@ -199,13 +223,13 @@ export function SessionHeader({ open }: { open: Open }) {
               onClick={() => togglePreview()}
               aria-label={previewOpen ? "Hide preview" : "Show preview"}
               aria-pressed={previewOpen}
-              className={btn("ghost", "sm", previewOpen ? "bg-default/45 text-foreground" : "text-muted", true)}
+              className={btn("ghost", "sm", cn("shrink-0", previewOpen ? "bg-default/45 text-foreground" : "text-muted"), true)}
             >
               <Globe className="size-4" strokeWidth={1.75} />
             </button>
           </Tooltip>
           <GitMenu open={open} compact={narrow} />
-          <HeaderBudget open={open} />
+          <HeaderBudget open={open} compact={narrow} />
           {files > 0 &&
             !gone &&
             (narrow ? (
@@ -245,7 +269,7 @@ function TitleInput({ open, onDone }: { open: Open; onDone: () => void }) {
         if (row && title && title !== open.title) void renameSession(row, title)
       }}
       onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur()
+        if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur()
         if (e.key === "Escape") {
           // Leaves the field only; nothing else takes this Escape.
           e.preventDefault()
@@ -270,7 +294,7 @@ function EditorButton({ directory, compact }: { directory: string; compact: bool
   if (compact)
     return (
       <Tooltip label={label}>
-        <button type="button" onClick={run} aria-label={label} className={btn("ghost", "sm", "text-muted", true)}>
+        <button type="button" onClick={run} aria-label={label} className={btn("ghost", "sm", "shrink-0 text-muted", true)}>
           <Icon className="size-4" strokeWidth={1.75} />
         </button>
       </Tooltip>
@@ -299,7 +323,7 @@ function SessionMenu({ open, onRename }: { open: Open; onRename: () => void }) {
     f()
   }
   return (
-    <div className="relative">
+    <div className="relative shrink-0">
       <Tooltip label="Session actions">
         <button
           type="button"
@@ -345,7 +369,7 @@ function SessionMenu({ open, onRename }: { open: Open; onRename: () => void }) {
         {row && (
           <>
             <MenuSeparator />
-            <MenuItem danger onSelect={go(() => void askDelete([row], row.id))}>
+            <MenuItem danger onSelect={go(() => void askDelete([row]))}>
               <Trash2 className="size-3.5" /> Delete
             </MenuItem>
           </>

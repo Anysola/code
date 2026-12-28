@@ -14,7 +14,7 @@ import {
   newScratchSession,
   newSession,
   openLoginPage,
-  setMode,
+  pickMode,
   signIn,
   useStore,
   type Open,
@@ -237,7 +237,7 @@ export function NewSessionStart({ open }: { open: Open }) {
           ))}
         </div>
       )}
-      <ModeLine />
+      <ModeLine planning={open.info?.agent === "plan"} />
     </div>
   )
 }
@@ -246,11 +246,14 @@ const MODE_WORDS: Record<string, string> = {
   ask: "every edit and command asks you first.",
   edits: "files change without asking; commands ask you first.",
   auto: "everything runs without asking, unless a rule says to ask.",
+  plan: "the agent reads and plans; nothing changes until you approve.",
 }
 
 /** The mode in words, with a one-click switch to the other usual one. */
-function ModeLine() {
-  const mode = useStore((s) => s.mode)
+function ModeLine({ planning }: { planning: boolean }) {
+  const picked = useStore((s) => s.mode)
+  // Plan is an agent, over whichever mode is picked.
+  const mode = planning ? "plan" : picked
   const current = modes.find((m) => m.id === mode) ?? modes[1]
   const other = mode === "ask" ? "edits" : "ask"
   return (
@@ -259,7 +262,7 @@ function ModeLine() {
         <span className="text-foreground/85">{current.label} mode:</span> {MODE_WORDS[mode] ?? current.hint}
       </span>
       <button
-        onClick={() => setMode(other)}
+        onClick={() => pickMode(other)}
         className="rounded underline decoration-muted/50 underline-offset-2 hover:text-foreground focus-visible:status-focused-field"
       >
         Switch to {other === "ask" ? "Ask" : "Edits"}

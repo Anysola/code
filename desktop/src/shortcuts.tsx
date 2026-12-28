@@ -123,7 +123,7 @@ export function useShortcuts() {
   const pinned = useStore((s) => s.pinned)
   const open = useStore((s) => s.open)
   const busy = useStore((s) => s.busy)
-  const deleting = useChrome((c) => c.deleting)
+  const hidden = useChrome((c) => c.hidden)
   // Signed out, at the fault screen or still starting, only the sheet opens: the rest would act
   // on sessions there are none of (and before the start, without the bridge).
   const ready = useStore((s) => s.auth === "signed-in" && !s.fault)
@@ -132,15 +132,15 @@ export function useShortcuts() {
   const shown = useChrome((c) => c.shortcuts)
   const palette = useChrome((c) => c.palette)
   const paletteMode = useChrome((c) => c.paletteMode)
-  const now = useRef({ sessions, pinned, open, busy, deleting, ready, sheet, shown, palette, paletteMode })
-  now.current = { sessions, pinned, open, busy, deleting, ready, sheet, shown, palette, paletteMode }
+  const now = useRef({ sessions, pinned, open, busy, hidden, ready, sheet, shown, palette, paletteMode })
+  now.current = { sessions, pinned, open, busy, hidden, ready, sheet, shown, palette, paletteMode }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey
       const key = shortcutKey(e)
       const inSettings = !!document.querySelector("[data-settings]")
-      const { sessions, pinned, open, busy, deleting, ready, sheet } = now.current
+      const { sessions, pinned, open, busy, hidden, ready, sheet } = now.current
       const run = (f: () => void) => {
         e.preventDefault()
         // The sheet is modal: another shortcut closes it rather than acting unseen behind it.
@@ -193,7 +193,7 @@ export function useShortcuts() {
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
         const list = sessionOrder(
-          sessions.filter((s) => !deleting?.ids.has(s.id)),
+          sessions.filter((s) => !hidden.has(s.id)),
           pinned
         )
         if (list.length === 0) return

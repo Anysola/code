@@ -173,9 +173,9 @@ type Selecting = {
 
 export function Sidebar() {
   const all = useStore((s) => s.sessions)
-  const deleting = useChrome((c) => c.deleting)
+  const hidden = useChrome((c) => c.hidden)
   // Sessions waiting behind Undo are gone from the list already.
-  const sessions = useMemo(() => (deleting ? all.filter((s) => !deleting.ids.has(s.id)) : all), [all, deleting])
+  const sessions = useMemo(() => (hidden.size ? all.filter((s) => !hidden.has(s.id)) : all), [all, hidden])
   const pinned = useStore((s) => s.pinned)
   const collapsed = useStore((s) => s.collapsed)
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -407,7 +407,6 @@ function Project({
 /** Shown while sessions are selected, in place of the account: delete them, or stop selecting. */
 function SelectionBar({ rows, onDone }: { rows: SessionRow[]; onDone: () => void }) {
   const [confirm, setConfirm] = useState(false)
-  const openId = useStore((s) => s.open?.sessionId ?? null)
   useEffect(() => setConfirm(false), [rows.length])
   const n = rows.length
   return (
@@ -428,7 +427,7 @@ function SelectionBar({ rows, onDone }: { rows: SessionRow[]; onDone: () => void
         {confirm ? (
           <button
             onClick={() => {
-              void askDelete(rows, openId)
+              void askDelete(rows)
               onDone()
             }}
             className={btn("danger-soft", "sm", "gap-1.5")}
@@ -472,7 +471,6 @@ function SessionLink({
       (s.busy.has(row.id) && s.forms.some((f) => sameFolder(f.directory, row.directory)))
   )
   const [menu, setMenu] = useState(false)
-  const openId = useStore((s) => s.open?.sessionId ?? null)
   const scratch = useStore((s) => s.scratch)
   const [renaming, setRenaming] = useState(false)
   const close = useCallback(() => setMenu(false), [])
@@ -498,7 +496,7 @@ function SessionLink({
               void renameSession(row, e.currentTarget.value)
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") e.currentTarget.blur()
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur()
             if (e.key === "Escape") {
               // Leaves the field only: no press toward stopping a turn.
               e.preventDefault()
@@ -604,7 +602,7 @@ function SessionLink({
           <ListChecks className="size-3.5 text-muted" /> Select
         </MenuItem>
         <MenuSeparator />
-        <MenuItem danger onSelect={go(() => void askDelete([row], openId))}>
+        <MenuItem danger onSelect={go(() => void askDelete([row]))}>
           <Trash2 className="size-3.5" /> Delete
         </MenuItem>
       </Popover>

@@ -273,7 +273,7 @@ export function ForkNote({ open }: { open: Open }) {
     }
   }, [forkOf, listed])
   // One waiting behind Undo is gone as far as the window goes.
-  const deleting = useChrome((c) => (forkOf ? !!c.deleting?.ids.has(forkOf) : false))
+  const deleting = useChrome((c) => (forkOf ? c.hidden.has(forkOf) : false))
   const source = deleting ? null : (listed ?? (read?.id === forkOf ? read.row : null))
   const gone = useChrome((c) => !!open.sessionId && c.forkNotes.has(open.sessionId))
   if (!row?.forkOf || gone) return null
@@ -543,28 +543,24 @@ function BackgroundCommandRow({ id, command, started }: { id: string; command: s
 // Context
 // ---------------------------------------------------------------------------
 
-/** Whether a folder's sessions compact on their own, read once per folder. */
-const autoCompactRead = new Map<string, Promise<boolean>>()
-
+/** Whether a folder's sessions compact on their own; read again when Settings, where it changes, closes. */
 function useAutoCompact(directory: string, wanted: boolean) {
   const [auto, setAuto] = useState<boolean | null>(null)
+  const settings = useStore((s) => s.settings !== null)
   useEffect(() => {
-    if (!wanted) return
-    let read = autoCompactRead.get(directory)
-    if (!read) {
-      read = currentBridge()
-        .configGet(directory)
-        .then((c) => c.autoCompact)
-      // Unknown: offer Compact, the way that can't go wrong.
-      read.catch(() => autoCompactRead.delete(directory))
-      autoCompactRead.set(directory, read)
-    }
+    if (!wanted || settings) return
     let live = true
-    read.then((a) => live && setAuto(a)).catch(() => live && setAuto(false))
+    currentBridge()
+      .configGet(directory)
+      .then(
+        (c) => live && setAuto(c.autoCompact),
+        // Unknown: offer Compact, the way that can't go wrong.
+        () => live && setAuto(false)
+      )
     return () => {
       live = false
     }
-  }, [directory, wanted])
+  }, [directory, wanted, settings])
   return auto
 }
 

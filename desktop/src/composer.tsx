@@ -801,8 +801,10 @@ export function Composer({ open }: { open: Open }) {
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={(e) => {
-          e.preventDefault()
           setDragging(false)
+          // Dragged text is the message box's own to take.
+          if (!e.dataTransfer.types.includes("Files")) return
+          e.preventDefault()
           void add(e.dataTransfer.files)
         }}
         className={cn("rounded-[1.25rem] bg-surface p-2 transition-colors", dragging && "bg-default")}
@@ -896,6 +898,8 @@ export function Composer({ open }: { open: Open }) {
             }
           }}
           onKeyDown={(e) => {
+            // The keys of an IME composition are its own.
+            if (e.nativeEvent.isComposing) return
             if (menuOpen && rows.length > 0) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault()
