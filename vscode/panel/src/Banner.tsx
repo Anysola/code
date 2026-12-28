@@ -1,12 +1,12 @@
 // Why the chat can't send now, and the way forward: the desktop's `Banner` / `useBlocked`
 // (desktop/src/conversation.tsx) on VS Code's theme. One strip at a time, the one that explains the most pressing thing first.
-import { useState } from "react"
+import { useEffect, useState } from "react"
 
 import type { Account } from "../../../desktop/src/bridge"
-import { atLimit, BILLING_URL, limitsView, NEEDS_PLAN, payingLine, PLANS_URL } from "../../../desktop/src/tokens"
+import { atLimit, BILLING_URL, creditsOf, fullUntil, limitsView, NEEDS_PLAN, payingLine, PLANS_URL } from "../../../desktop/src/tokens"
 import { invoke, openUrl } from "./host"
 import { Icon } from "./Icon"
-import { chooseModel, dismissNotice, retryConnection, setAccount, showAccount, signOut, useStore } from "./store"
+import { chooseCredits, chooseModel, dismissNotice, loadAccount, retryConnection, setAccount, showAccount, signOut, useStore } from "./store"
 import { until } from "./util"
 
 type Signed = Extract<Account, { expired: false }>
@@ -45,12 +45,13 @@ function Blocked({ blocked }: { blocked: NonNullable<ReturnType<typeof useBlocke
   const [working, setWorking] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const saved = live?.bank.find((r) => r.scope === "both" || (r.scope === "five_hour" && blocked.scope === "five_hour"))
-  const { detail, offer } = atLimit(live?.credits, !!saved)
+  const { detail, offer } = atLimit(creditsOf(live), !!saved)
   const goOn = async (how: "reset" | "credits") => {
     setWorking(true)
     setProblem(null)
     try {
-      setAccount(await (how === "reset" ? invoke<Account>("limits_redeem") : invoke<Account>("limits_credits", { on: true })))
+      if (how === "reset") setAccount(await invoke<Account>("limits_redeem"))
+      else await chooseCredits(true)
     } catch (e) {
       setProblem(typeof e === "string" ? e : e instanceof Error ? e.message : String(e))
     } finally {
@@ -127,7 +128,7 @@ function useBanner(): React.ReactNode {
 /** While credits pay past a full limit. Not a reason sending fails, so it stays out of `useBanner`. */
 function Paying() {
   const account = useStore((s) => s.account)
-  const paying = payingLine(account && !account.expired ? account.credits : null)
+  const paying = payingLine(account && !account.expired ? creditsOf(account) : null)
   if (!paying) return null
   return (
     <Strip icon="credit-card" title={<>Limit reached, going on with credits<span className="muted"> · {paying}</span></>}>
@@ -136,7 +137,16 @@ function Paying() {
   )
 }
 
-export const Banner = () => <>{useBanner() ?? <Paying />}</>
+export function Banner() {
+  // The window ends while the panel sits open: what stops or pays is read again then.
+  const until = useStore((s) => fullUntil(s.account && !s.account.expired ? s.account : null))
+  useEffect(() => {
+    if (until === null) return
+    const t = setTimeout(() => void loadAccount(), Math.min(Math.max(0, until - Date.now()) + 2_000, 2 ** 31 - 1))
+    return () => clearTimeout(t)
+  }, [until])
+  return <>{useBanner() ?? <Paying />}</>
+}
 
 /** The banner already says what a failed turn's error says: the line in the conversation is then left out. */
 export function useBannered(): boolean {

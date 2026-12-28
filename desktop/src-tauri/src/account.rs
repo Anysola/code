@@ -112,9 +112,9 @@ async fn call(app: &App, method: Method, route: &str) -> Result<Value, String> {
     }
 }
 
-/// `GET /me` as the window's `Account`.
-pub(crate) fn account_json(body: &Value) -> Value {
-    let limits = body.get("limits").filter(|l| l.is_object());
+/// The gateway's limits as the window's `Account` holds them: `/me`'s, or a `/limits/*` answer.
+fn limits_json(limits: Option<&Value>) -> Value {
+    let limits = limits.filter(|l| l.is_object());
     let now = anysola_core::time::now_ms();
     let parsed = limits.and_then(Limits::from_wire);
     let row = |b: &Banked| {
@@ -141,6 +141,18 @@ pub(crate) fn account_json(body: &Value) -> Value {
         .and_then(|l| l.get("blockedBy"))
         .and_then(Value::as_str)
         .filter(|w| matches!(*w, "five_hour" | "weekly"));
+    json!({
+        "fiveHour": limits.and_then(|l| l.get("fiveHour")),
+        "weekly": limits.and_then(|l| l.get("weekly")),
+        "blockedBy": blocked,
+        "bank": bank,
+        "held": held,
+        "credits": limits.and_then(credits_json),
+    })
+}
+
+/// `GET /me` as the window's `Account`.
+pub(crate) fn account_json(body: &Value) -> Value {
     let event = body.get("event").filter(|e| e.is_object()).map(|e| {
         let mode = match e.get("mode").and_then(Value::as_str) {
             Some("unlimited") => "unlimited",
@@ -152,20 +164,18 @@ pub(crate) fn account_json(body: &Value) -> Value {
             "until": e.get("until").and_then(Value::as_str),
         })
     });
-    json!({
-        "expired": false,
-        "plan": body.get("plan"),
-        "planLabel": plan_label(body),
-        "included": !body.get("access").is_some_and(Value::is_null),
-        "fiveHour": limits.and_then(|l| l.get("fiveHour")),
-        "weekly": limits.and_then(|l| l.get("weekly")),
-        "blockedBy": blocked,
-        "bank": bank,
-        "held": held,
-        "credits": limits.and_then(credits_json),
-        "requestsToday": body.pointer("/usageToday/requests").and_then(Value::as_f64).map(|n| n as u64),
-        "event": event,
-    })
+    let mut account = limits_json(body.get("limits"));
+    account["expired"] = json!(false);
+    account["plan"] = json!(body.get("plan"));
+    account["planLabel"] = json!(plan_label(body));
+    account["included"] = json!(!body.get("access").is_some_and(Value::is_null));
+    account["requestsToday"] = json!(
+        body.pointer("/usageToday/requests")
+            .and_then(Value::as_f64)
+            .map(|n| n as u64)
+    );
+    account["event"] = json!(event);
+    account
 }
 
 /// `limits.credits` as the window reads it: going on with loaded credits past a full limit. `None`
@@ -189,6 +199,11 @@ fn credits_json(limits: &Value) -> Option<Value> {
         "needed": whole("needed")?,
         "paying": credits.get("paying")?.as_bool()?,
         "stoppedBy": stopped,
+        // Said apart from `stoppedBy`, which says "off" first.
+        "capped": credits
+            .get("capCredits")
+            .and_then(Value::as_u64)
+            .is_some_and(|cap| whole("spentThisMonth").is_none_or(|spent| spent >= cap)),
     }))
 }
 
@@ -360,8 +375,8 @@ pub async fn limits_redeem(app: State<'_, App>) -> Answer {
     account(app).await
 }
 
-/// Turns going on with credits past a full limit on or off, then answers as `account` does. Credits
-/// are the reply's own: `/me` leaves them out once they are off and no window is full.
+/// Turns going on with credits past a full limit on or off. Answers the account's limits from the
+/// reply itself: a second read that failed would show a saved "on" as refused.
 #[tauri::command]
 pub async fn limits_credits(app: State<'_, App>, on: bool) -> Answer {
     let (gateway, _) = gateway(&app)?.ok_or(SIGNED_OUT)?;
@@ -370,19 +385,15 @@ pub async fn limits_credits(app: State<'_, App>, on: bool) -> Answer {
         .await
         .map_err(for_window)?;
     match reply.status {
-        400 | 409 | 429 => return Err(reply.error().1),
-        401 => return Err("Your sign-in has expired. Sign in again.".into()),
-        _ if !reply.ok() => return Err(format!("That wasn’t saved: {}", reply.error().1)),
-        _ => {}
+        400 | 409 | 429 => Err(reply.error().1),
+        401 => Err("Your sign-in has expired. Sign in again.".into()),
+        404 => Err("Anysola doesn’t offer this yet. Try again later.".into()),
+        _ if !reply.ok() => Err(format!("That wasn’t saved: {}", reply.error().1)),
+        _ if Limits::from_wire(&reply.body).is_none() => {
+            Err("Couldn’t confirm that was saved.".into())
+        }
+        _ => Ok(limits_json(Some(&reply.body))),
     }
-    let mut account = account(app).await?;
-    if account["credits"].is_null()
-        && account["expired"] == false
-        && let Some(credits) = credits_json(&reply.body)
-    {
-        account["credits"] = credits;
-    }
-    Ok(account)
 }
 
 /// Revokes the stored login and removes it; `ANYSOLA_TOKEN` stays in use.
@@ -502,7 +513,8 @@ mod tests {
                           "capCredits": null, "paying": true, "stoppedBy": null});
         assert_eq!(
             read(wire.clone()),
-            json!({"on": true, "balance": 2385, "needed": 1, "paying": true, "stoppedBy": null})
+            json!({"on": true, "balance": 2385, "needed": 1, "paying": true, "stoppedBy": null,
+                   "capped": false})
         );
         let with = |name: &str, value: Value| {
             let mut wire = wire.clone();
@@ -515,6 +527,8 @@ mod tests {
             "cap",
             "an unknown reason is never read as nothing stopping them"
         );
+        assert_eq!(with("capCredits", json!(100))["capped"], true);
+        assert_eq!(with("capCredits", json!(116))["capped"], false);
         assert_eq!(with("balance", json!("lots")), Value::Null);
         assert_eq!(read(Value::Null), Value::Null);
         assert_eq!(read(json!({"on": true})), Value::Null);
@@ -522,6 +536,16 @@ mod tests {
             account_json(&json!({"plan": "pro"}))["credits"],
             Value::Null
         );
+        // What `/limits/credits` answers, without `/me` around it.
+        let saved = limits_json(Some(
+            &json!({"plan": "pro", "allowed": true, "blockedBy": null,
+            "fiveHour": {"percent": 100, "resetsAt": null},
+            "weekly": {"percent": 40, "resetsAt": null}, "bank": [], "credits": wire}),
+        ));
+        assert_eq!(saved["credits"]["paying"], true);
+        assert_eq!(saved["blockedBy"], Value::Null);
+        assert_eq!(saved["fiveHour"]["percent"], 100);
+        assert!(saved.get("expired").is_none(), "the window keeps the rest");
     }
 
     #[test]

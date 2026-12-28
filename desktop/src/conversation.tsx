@@ -25,12 +25,14 @@ import { atBudget, raiseTo, useUsage, useWindows } from "./budget"
 import { askDiscard, dismissForkNote, useChrome } from "./chrome"
 import {
   backgroundStop,
+  chooseCredits,
   compact,
   currentBridge,
   forkSession,
   hereOf,
   isRunning,
   keepWorking,
+  loadAccount,
   openSession,
   openModelPicker,
   openSettings,
@@ -50,7 +52,7 @@ import {
   worktreeToFolder,
   type Open,
 } from "./store"
-import { atLimit, BILLING_URL, limitsView, NEEDS_PLAN, payingLine, PLANS_URL } from "./tokens"
+import { atLimit, BILLING_URL, creditsOf, fullUntil, limitsView, NEEDS_PLAN, payingLine, PLANS_URL } from "./tokens"
 import { btn, Mark, resetsIn, Spinner, TitleBar, Tooltip, useEscape } from "./ui"
 
 // ---------------------------------------------------------------------------
@@ -119,14 +121,22 @@ export function Banner({ open }: { open: Open }) {
   const usage = useUsage(open.sessionId)
   const windows = useWindows()
   const status = open.status
+  // The window ends while the app sits open: what stops or pays is read again then.
+  const until = fullUntil(account)
+  useEffect(() => {
+    if (until === null) return
+    const t = setTimeout(() => void loadAccount(), Math.min(Math.max(0, until - Date.now()) + 2_000, 2 ** 31 - 1))
+    return () => clearTimeout(t)
+  }, [until])
   if (blocked) {
     const saved = account?.bank.find((r) => r.scope === "both" || (r.scope === "five_hour" && blocked.scope === "five_hour"))
-    const { detail, offer } = atLimit(account?.credits, !!saved)
+    const { detail, offer } = atLimit(creditsOf(account), !!saved)
     const goOn = async (how: "reset" | "credits") => {
       setWorking(how)
       setProblem(null)
       try {
-        setAccount(await (how === "reset" ? currentBridge().limitsRedeem() : currentBridge().limitsCredits(true)))
+        if (how === "reset") setAccount(await currentBridge().limitsRedeem())
+        else await chooseCredits(true)
       } catch (e) {
         setProblem(e instanceof Error ? e.message : String(e))
       } finally {
@@ -249,7 +259,7 @@ export function Banner({ open }: { open: Open }) {
         {status.error}
       </Strip>
     )
-  const paying = payingLine(account?.credits)
+  const paying = payingLine(creditsOf(account))
   if (paying)
     return (
       <Strip

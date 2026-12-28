@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react"
 
 import type { Account, Credits as CreditsOf, Usage, Window as AccountWindow } from "../bridge"
-import { currentBridge, loadAccount, requireSignIn, setAccount, signOut, useStore } from "../store"
+import { chooseCredits, currentBridge, loadAccount, requireSignIn, setAccount, signOut, useStore } from "../store"
 import { BILLING_URL, CREDITS_PRICE, creditsLine, limitsView, NEEDS_PLAN, planName, PLANS_URL, savedResets } from "../tokens"
 import { ago, btn, cn, resetsIn } from "../ui"
 import { input } from "./mcp"
@@ -233,7 +233,7 @@ function Credits({ credits }: { credits: CreditsOf }) {
     setBusy(true)
     setError(null)
     try {
-      setAccount(await currentBridge().limitsCredits(on))
+      await chooseCredits(on)
     } catch (e) {
       setError(message(e))
     } finally {
@@ -241,7 +241,7 @@ function Credits({ credits }: { credits: CreditsOf }) {
     }
   }
   return (
-    <Group label="Credits" note={error ? <span className="text-danger">{error}</span> : undefined}>
+    <Group label="Credits" note={error ? <span role="alert" className="text-danger">{error}</span> : undefined}>
       <Row label="Keep going past my limits" hint={`Once a limit is full, at ${CREDITS_PRICE}`} id="past-limits">
         <Toggle labelledBy="past-limits" checked={credits.on} disabled={busy} onChange={(on) => void change(on)} />
       </Row>

@@ -282,6 +282,8 @@ export type Credits = {
   /** A window is full and credits pay: `blockedBy` is then null. */
   paying: boolean
   stoppedBy: "off" | "balance" | "cap" | null
+  /** The person's monthly cap is used up, also while they are off. */
+  capped: boolean
 }
 
 export type Account =
@@ -305,6 +307,9 @@ export type Account =
       /** A promotion an admin is running: unlimited use, or use counted at a multiplier. */
       event: { mode: "unlimited" | "multiplier"; label: string; until: string | null } | null
     }
+
+/** The part of `Account` that a change to the limits answers. */
+export type AccountLimits = Pick<Extract<Account, { expired: false }>, "fiveHour" | "weekly" | "blockedBy" | "bank" | "held" | "credits">
 
 /** A signed-in device or CI token of the account (`GET /tokens`). */
 export type Device = {
@@ -1150,7 +1155,7 @@ export type Bridge = {
   /** Spends the banked reset that expires first. */
   limitsRedeem(): Promise<Account>
   /** Turns going on with credits past a full limit on or off. */
-  limitsCredits(on: boolean): Promise<Account>
+  limitsCredits(on: boolean): Promise<AccountLimits>
 
   /** `directory`: the open session's folder, or the app's own when none is open. */
   configGet(directory: string): Promise<AgentConfig>

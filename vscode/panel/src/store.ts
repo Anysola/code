@@ -5,6 +5,7 @@ import { useSyncExternalStore } from "react"
 
 import type {
   Account,
+  AccountLimits,
   AsideResult,
   Attachment,
   BackgroundCommand,
@@ -31,7 +32,7 @@ import type {
   View,
 } from "../../../desktop/src/bridge"
 import { samePath } from "../../extension/src/paths.ts"
-import { waitsForPlan } from "../../../desktop/src/tokens"
+import { atFullLimit, waitsForPlan, withLimits } from "../../../desktop/src/tokens"
 import { mentionOf, type DraftKind } from "./logic"
 import { confirm, hello, invoke, onAuthChanged, onContext, onCore, onDraftImages, onFocus, onHostState, onMention, onNav, onSessions, onSettings, onWindowFocused, openUrl, rememberImages, saveState, savedState, type EditorContext, type HostState, type Nav, type Settings } from "./host"
 
@@ -535,12 +536,13 @@ export async function loadAccount() {
 
 let planReading = false
 
-/** Back from the browser, where a plan may have been bought: the account is read again while it is what stops Code. */
+/** Back from the browser, where a plan or credits may have been bought: the account is read again while it is what stops Code. */
 async function rereadPlan() {
   if (state.auth !== "in" || planReading) return
   const signed = () => (state.account && !state.account.expired ? state.account : null)
   const refused = () => state.chat?.status.kind === "failed" && state.chat.status.errorKind === "access"
-  if (!waitsForPlan(signed(), refused())) return
+  // So is a full limit: credits bought or a cap raised on the web open the box again.
+  if (!waitsForPlan(signed(), refused()) && !atFullLimit(signed())) return
   planReading = true
   try {
     await loadAccount()
@@ -549,6 +551,28 @@ async function rereadPlan() {
   }
   // The refusal was the old account's: its banner goes once the plan is there.
   if (!state.offline && refused() && signed() && !waitsForPlan(signed(), false)) setChat({ status: { kind: "idle" } })
+}
+
+const FULL_READ_MS = 15_000
+let fullRead: ReturnType<typeof setTimeout> | null = null
+
+/** A window is full in the middle of a turn: whether credits pay, and what is left, is read now and then, not only at its end. */
+function readWhileFull(usage: { fiveHour: number | null; weekly: number | null }) {
+  if (fullRead || Math.max(usage.fiveHour ?? 0, usage.weekly ?? 0) < 100) return
+  void loadAccount()
+  fullRead = setTimeout(() => (fullRead = null), FULL_READ_MS)
+}
+
+/** Turns going on with credits on or off. Throws the reason it wasn't saved, after reading what the server holds. */
+export async function chooseCredits(on: boolean) {
+  try {
+    const limits = await invoke<AccountLimits>("limits_credits", { on })
+    set((s) => ({ account: withLimits(s.account, limits) }))
+  } catch (e) {
+    // A lost answer may still have been saved.
+    void loadAccount()
+    throw e
+  }
 }
 
 /** The offline banner's Retry: reads the account again, and sends again a message whose turn failed for it. */
@@ -1452,6 +1476,7 @@ function onEvent(e: CoreEvent) {
         const win = (w: typeof a.fiveHour, percent: number | null) => (w && percent !== null ? { ...w, percent } : w)
         return { account: { ...a, fiveHour: win(a.fiveHour, usage.fiveHour), weekly: win(a.weekly, usage.weekly) } }
       })
+      readWhileFull(usage)
       return
     }
     case "form":

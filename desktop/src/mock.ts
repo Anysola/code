@@ -456,7 +456,7 @@ function accountFor(state: string, bank: number, scene: string | null = null, cr
     bank: resets,
     held: resets,
     // As the server sends it: while a window is full, and always once on.
-    credits: loaded && (limited || creditsOn) ? { on: creditsOn, balance: loaded.balance, needed: loaded.needed, paying, stoppedBy: creditsOn ? loaded.stoppedBy : "off" } : null,
+    credits: loaded && (limited || creditsOn) ? { on: creditsOn, balance: loaded.balance, needed: loaded.needed, paying, stoppedBy: creditsOn ? loaded.stoppedBy : "off", capped: loaded.stoppedBy === "cap" } : null,
     requestsToday: 143,
     event:
       state === "event"
@@ -2591,7 +2591,10 @@ export function mockBridge(): Bridge {
     limitsCredits: (on) =>
       settle("limitsCredits", () => {
         creditsOn = on
-        return accountFor(state, bank, scene, creditsOn)
+        const a = accountFor(state, bank, scene, creditsOn)
+        if (a.expired) throw new Error("Your sign-in has expired. Sign in again.")
+        const { fiveHour, weekly, blockedBy, bank: offered, held, credits } = a
+        return { fiveHour, weekly, blockedBy, bank: offered, held, credits }
       }),
     configGet: (_directory) => settle("configGet", () => config),
     configSet: (directory, patch) =>

@@ -7,7 +7,7 @@ import { BILLING_URL, CREDITS_PRICE, creditsLine, limitsView, NEEDS_PLAN, planNa
 import { confirm, invoke, openUrl } from "./host"
 import { NoticeBar } from "./Banner"
 import { Icon } from "./Icon"
-import { loadAccount, setAccount, showChat, signOut, useStore } from "./store"
+import { chooseCredits, loadAccount, setAccount, showChat, signOut, useStore } from "./store"
 import { ago, until } from "./util"
 
 type Live = Extract<AccountData, { expired: false }>
@@ -102,7 +102,7 @@ function Credits({ credits }: { credits: CreditsOf }) {
     setBusy(true)
     setError(null)
     try {
-      setAccount(await invoke<AccountData>("limits_credits", { on: !credits.on }))
+      await chooseCredits(!credits.on)
     } catch (e) {
       setError(message(e))
     } finally {
@@ -112,12 +112,12 @@ function Credits({ credits }: { credits: CreditsOf }) {
   return (
     <Group title="Credits">
       <Row label={`Keep going past my limits: ${credits.on ? "on" : "off"}`} hint={`Once a limit is full, at ${CREDITS_PRICE}`}>
-        <button className="secondary" disabled={busy} onClick={() => void change()}>{credits.on ? "Turn off" : "Turn on"}</button>
+        <button className="secondary" role="switch" aria-checked={credits.on} aria-label="Keep going past my limits" disabled={busy} onClick={() => void change()}>{credits.on ? "Turn off" : "Turn on"}</button>
       </Row>
       <Row label={creditsLine(credits)}>
         <button className="link" onClick={() => void openUrl(BILLING_URL).catch(() => undefined)}>Open Billing</button>
       </Row>
-      {error && <div className="line problem"><Icon name="warning" /><span className="selectable">{error}</span></div>}
+      {error && <div className="line problem" role="alert"><Icon name="warning" /><span className="selectable">{error}</span></div>}
     </Group>
   )
 }

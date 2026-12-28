@@ -1,6 +1,6 @@
 /** Plan wording and saved resets as the window words them. Pure: no store, no DOM. */
 
-import type { BankedReset, Credits } from "./bridge"
+import type { Account, BankedReset, Credits, Window } from "./bridge"
 
 /** The `free` plan has no Code access: only Pro and Team run Anysola Code. */
 export function isFree(plan: string | null | undefined): boolean {
@@ -71,6 +71,30 @@ export const CREDITS_PRICE = "model price + 15%"
 
 const count = (n: number) => n.toLocaleString("en-US")
 
+type Limited = { fiveHour: Window | null; weekly: Window | null; blockedBy: "five_hour" | "weekly" | null; credits?: Credits | null; event: { mode: string } | null }
+
+/** The account's credits where they matter: not while an unlimited promotion makes every request free. */
+export function creditsOf(account: Limited | null): Credits | null {
+  return account && account.event?.mode !== "unlimited" ? (account.credits ?? null) : null
+}
+
+/** A limit stands between the person and the plan: something bought, changed or reset elsewhere changes it. */
+export function atFullLimit(account: Limited | null): boolean {
+  return account !== null && (account.blockedBy !== null || !!account.credits?.paying)
+}
+
+/** When the full windows end and the account is worth reading again; `null` when none is full. */
+export function fullUntil(account: Limited | null): number | null {
+  if (!account || !atFullLimit(account)) return null
+  const ends = [account.fiveHour, account.weekly].flatMap((w) => (w && w.percent >= 100 && w.resetsAt ? [Date.parse(w.resetsAt)] : []))
+  return ends.length > 0 ? Math.min(...ends) : null
+}
+
+/** The account with what a change to its limits answered. */
+export function withLimits(account: Account | null, limits: Partial<Account>): Account | null {
+  return account && !account.expired ? ({ ...account, ...limits } as Account) : account
+}
+
 /**
  * What a full limit's strip says and offers besides a saved reset (`saved`): turning credits on, or
  * where to add some or change the cap when they are on but can't pay.
@@ -78,7 +102,7 @@ const count = (n: number) => n.toLocaleString("en-US")
 export function atLimit(credits: Credits | null | undefined, saved: boolean): { detail: string; offer: "turnOn" | "billing" | null } {
   const waits = saved ? "Sending waits until it resets, or until you use a saved reset." : "Sending waits until it resets."
   if (!credits) return { detail: waits, offer: null }
-  if (credits.stoppedBy === "off" && credits.balance >= credits.needed)
+  if (credits.stoppedBy === "off" && !credits.capped && credits.balance >= credits.needed)
     return { detail: `${saved ? "Use a saved reset, or go on" : "Go on"} with your ${count(credits.balance)} credits at ${CREDITS_PRICE}.`, offer: "turnOn" }
   if (credits.stoppedBy === "balance")
     return {
@@ -97,7 +121,7 @@ export function payingLine(credits: Credits | null | undefined): string | null {
 /** The credits row in Settings: what is left, and whether they pay now. */
 export function creditsLine(credits: Credits): string {
   if (credits.paying) return `Paying now, ${count(credits.balance)} left`
-  if (credits.stoppedBy === "cap") return "Your monthly cap is used up"
+  if (credits.capped) return "Your monthly cap is used up"
   if (credits.stoppedBy === "balance" && credits.balance > 0) return `The next request needs ${count(credits.needed)}, you have ${count(credits.balance)}`
   return `${count(credits.balance)} credits left`
 }

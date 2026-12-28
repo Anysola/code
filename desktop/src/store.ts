@@ -53,7 +53,7 @@ import {
   type WorktreeInfo,
 } from "./bridge"
 import { getPrefs, loadPrefs, onPrefsFailure, setPref } from "./prefs"
-import { waitsForPlan } from "./tokens"
+import { atFullLimit, waitsForPlan, withLimits } from "./tokens"
 import { revealing } from "./reveal"
 import { folderKey, onBeforeClose, runBeforeClose, sameFolder } from "./ui"
 
@@ -774,12 +774,13 @@ export async function loadAccount() {
 
 let planReading = false
 
-/** Back from the browser, where a plan may have been bought: the account is read again while it is what stops Code. */
+/** Back from the browser, where a plan or credits may have been bought: the account is read again while it is what stops Code. */
 async function rereadPlan() {
   if (state.auth !== "signed-in" || planReading) return
   const signed = () => (state.account && !state.account.expired ? state.account : null)
   const refused = () => state.open?.status.kind === "failed" && state.open.status.errorKind === "access"
-  if (!waitsForPlan(signed(), refused())) return
+  // So is a full limit: credits bought or a cap raised on the web open the box again.
+  if (!waitsForPlan(signed(), refused()) && !atFullLimit(signed())) return
   planReading = true
   try {
     await loadAccount()
@@ -790,6 +791,28 @@ async function rereadPlan() {
   if (!state.offline && refused() && signed() && !waitsForPlan(signed(), false)) setOpen({ status: { kind: "idle" } })
 }
 if (typeof window !== "undefined") window.addEventListener("focus", () => void rereadPlan())
+
+const FULL_READ_MS = 15_000
+let fullRead: ReturnType<typeof setTimeout> | null = null
+
+/** A window is full in the middle of a turn: whether credits pay, and what is left, is read now and then, not only at its end. */
+function readWhileFull(usage: { fiveHour: number | null; weekly: number | null }) {
+  if (fullRead || Math.max(usage.fiveHour ?? 0, usage.weekly ?? 0) < 100) return
+  void loadAccount()
+  fullRead = setTimeout(() => (fullRead = null), FULL_READ_MS)
+}
+
+/** Turns going on with credits on or off. Throws the reason it wasn't saved, after reading what the server holds. */
+export async function chooseCredits(on: boolean) {
+  try {
+    const limits = await bridge.limitsCredits(on)
+    set((s) => ({ account: withLimits(s.account, limits) }))
+  } catch (e) {
+    // A lost answer may still have been saved.
+    void loadAccount()
+    throw e
+  }
+}
 
 /** The offline banner's Retry: reads the account again, and sends again a message that failed for it. */
 export async function retryConnection() {
@@ -2861,6 +2884,7 @@ function onEvent(e: CoreEvent) {
     case "usage": {
       const { type: _, ...usage } = e
       set((s) => ({ usage: { ...s.usage, [id]: usage } }))
+      readWhileFull(usage)
       if (here && e.fiveHour !== null) setOpen((o) => ({ info: o.info && { ...o.info, fiveHour: e.fiveHour } }), id)
       break
     }

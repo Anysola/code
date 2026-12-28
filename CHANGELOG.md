@@ -7,8 +7,12 @@ branch.
 ## 1.12.0
 
 - **Go on with credits when a limit is full:** if your account has loaded credits, the "limit reached" line offers to
-  turn them on, and says why when they can't pay. Settings, Usage has the switch and what is left. They cost the
-  model's price plus 15%, are off until you turn them on, and stay off on a trial. Desktop and VS Code.
+  turn them on, and says why when they can't pay. A line over the message box shows while they pay. They cost the
+  model's price plus 15%, are off until you turn them on, and are no option on a trial. Settings, Usage has the switch
+  while they are on or a limit is full; Billing on the web always has it, with the monthly cap. A session's budget
+  counts the plan's use alone, not credits. Desktop and VS Code.
+- **A full limit is read again** when you come back to the app and when the limit resets, so the message box opens
+  without a restart. Desktop and VS Code.
 
 ## 1.11.4
 

@@ -251,10 +251,11 @@ button.usage:hover { text-decoration: underline; }
 .trust-entry .cmd { margin: 0; }
 
 /* a strip over the composer: why sending won't work now, and what to do */
-.line.banner.strip { align-items: center; gap: 8px; padding: 6px 10px; }
+.line.banner.strip { flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 10px; }
 .line.banner.strip > .codicon { margin-top: 0; }
-.strip-text { flex: 1; min-width: 0; }
-.strip-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; flex: none; max-width: 60%; }
+/* Narrow, the buttons go under the words instead of squeezing them. */
+.strip-text { flex: 1 1 160px; min-width: 0; }
+.strip-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; margin-left: auto; max-width: 100%; }
 .strip-actions .secondary { padding: 2px 10px; }
 .unsent { display: flex; align-items: center; gap: 6px; font-size: 0.9em; padding: 0 2px 4px; color: var(--vscode-descriptionForeground); }
 .unsent .codicon { flex: none; }
